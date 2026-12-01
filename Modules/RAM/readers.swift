@@ -60,7 +60,9 @@ internal class UsageReader: Reader<RAM_Usage> {
             
             var intSize: size_t = MemoryLayout<uint>.size
             var pressureLevel: Int = 0
-            sysctlbyname("kern.memorystatus_vm_pressure_level", &pressureLevel, &intSize, nil, 0)
+            if sysctlbyname("kern.memorystatus_vm_pressure_level", &pressureLevel, &intSize, nil, 0) != 0 {
+                pressureLevel = 0
+            }
             
             var pressureValue: RAMPressure
             switch pressureLevel {

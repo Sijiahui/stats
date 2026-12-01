@@ -46,17 +46,13 @@ public class PieChart: WidgetWrapper {
         self.canDrawConcurrently = true
         
         if preview {
-            if self.title == "CPU" {
-                self.chart.setSegments([
-                    ColorValue(0.16, color: NSColor.systemRed),
-                    ColorValue(0.28, color: NSColor.systemBlue)
-                ])
-            } else if self.title == "RAM" {
-                self.chart.setSegments([
-                    ColorValue(0.36, color: NSColor.systemBlue),
-                    ColorValue(0.12, color: NSColor.systemOrange),
-                    ColorValue(0.08, color: NSColor.systemPink)
-                ])
+            if self.title == "CPU" || self.title == "RAM" {
+                let colorKey = self.title == "CPU" ? "userColor" : "appColor"
+                let color = SColor.fromString(
+                    Store.shared.string(key: "\(self.title)_\(colorKey)", defaultValue: SColor.summaryBlue.key),
+                    defaultValue: .summaryBlue
+                ).additional as? NSColor
+                self.chart.setSegments([ColorValue(self.title == "CPU" ? 0.44 : 0.56, color: color)])
             } else if self.title == "Disk" {
                 self.chart.setSegments([
                     ColorValue(0.86, color: NSColor.systemBlue)

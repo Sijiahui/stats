@@ -10,9 +10,25 @@
 //
 
 import XCTest
-import Kit
+@testable import Kit
 
 class KitTests: XCTestCase {
+    func testStackedHistoryKeepsSeriesPairedAcrossGapsAndResize() {
+        let history = LineChartData(capacity: 5)
+        let start = Date(timeIntervalSince1970: 100)
+        for index in 0..<3 {
+            history.append(DoubleValue(0.5, at: start.addingTimeInterval(Double(index)), lowerValue: Double(index) / 10))
+        }
+        history.append(DoubleValue(0.8, at: start.addingTimeInterval(5), lowerValue: 0.3))
+        history.resize(4)
+        let points = history.snapshot()
+        XCTAssertEqual(points[0]?.lowerValue, 0.2)
+        XCTAssertNil(points[1])
+        XCTAssertNil(points[2])
+        XCTAssertEqual(points[3]?.value, 0.8)
+        XCTAssertEqual(points[3]?.lowerValue, 0.3)
+    }
+
     func testIsNewestVersion_release() throws {
         XCTAssertFalse(isNewestVersion(currentVersion: "v2.11.0", latestVersion: "v2.11.0"))
         XCTAssertTrue(isNewestVersion(currentVersion: "v2.11.0", latestVersion: "v2.11.1"))

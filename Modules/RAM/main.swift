@@ -35,6 +35,11 @@ public struct RAM_Usage: Codable, RemoteType {
         get { Double((self.total - self.free) / self.total) }
     }
     
+    var measuredUsage: Double? {
+        guard self.total > 0, self.usage.isFinite else { return nil }
+        return min(max(self.usage, 0), 1)
+    }
+
     public func remote() -> String? {
         guard let total = Int64(exactly: self.total),
               let used = Int64(exactly: self.used),
@@ -54,6 +59,15 @@ public struct Pressure: Codable {
     let level: Int
     let value: RAMPressure
     let percentage: Int?
+
+    var measuredLevel: RAMPressure? {
+        (level == 1 || level == 2 || level == 4) ? value : nil
+    }
+
+    var fraction: Double? {
+        guard let percentage, (0...100).contains(percentage) else { return nil }
+        return Double(percentage) / 100
+    }
 }
 
 public class RAM: Module {
@@ -69,8 +83,9 @@ public class RAM: Module {
     private var splitValueState: Bool {
         return Store.shared.bool(key: "\(self.config.name)_splitValue", defaultValue: false)
     }
-    private var appColor: NSColor {
-        let color = SColor.secondBlue
+    private var appColor: NSColor { self.appColor(defaultColor: .secondBlue) }
+
+    private func appColor(defaultColor color: SColor) -> NSColor {
         let key = Store.shared.string(key: "\(self.config.name)_appColor", defaultValue: color.key)
         if let c = SColor.fromString(key).additional as? NSColor {
             return c
@@ -182,11 +197,8 @@ public class RAM: Module {
                     widget.setPressure(value.pressure.value)
                 }
             case let widget as PieChart:
-                widget.setValue([
-                    ColorValue(value.app/total, color: self.appColor),
-                    ColorValue(value.wired/total, color: self.wiredColor),
-                    ColorValue(value.compressed/total, color: self.compressedColor)
-                ])
+                let segment = value.measuredUsage.map { ColorValue($0, color: self.appColor(defaultColor: .summaryBlue)) }
+                widget.setValue(segment.map { [$0] } ?? [])
             case let widget as MemoryWidget:
                 let free = Units(bytes: Int64(value.free)).getReadableMemory(style: .memory)
                 let used = Units(bytes: Int64(value.used)).getReadableMemory(style: .memory)

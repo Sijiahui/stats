@@ -17,7 +17,6 @@ internal class LoadReader: Reader<CPU_Load> {
     private var prevCpuInfo: processor_info_array_t?
     private var numCpuInfo: mach_msg_type_number_t = 0
     private var numPrevCpuInfo: mach_msg_type_number_t = 0
-    private var numCPUs: uint = 0
     private let CPUUsageLock: NSLock = NSLock()
     private var previousInfo = host_cpu_load_info()
     private var hasHyperthreadingCores = false
@@ -29,13 +28,6 @@ internal class LoadReader: Reader<CPU_Load> {
     
     public override func setup() {
         self.hasHyperthreadingCores = sysctlByName("hw.physicalcpu") != sysctlByName("hw.logicalcpu")
-        [CTL_HW, HW_NCPU].withUnsafeBufferPointer { mib in
-            var sizeOfNumCPUs: size_t = MemoryLayout<uint>.size
-            let status = sysctl(processor_info_array_t(mutating: mib.baseAddress), 2, &self.numCPUs, &sizeOfNumCPUs, nil, 0)
-            if status != 0 {
-                self.numCPUs = 1
-            }
-        }
         self.cores = SystemKit.shared.device.info.cpu?.cores
     }
     
@@ -43,11 +35,15 @@ internal class LoadReader: Reader<CPU_Load> {
         self.CPUUsageLock.lock()
         
         let result: kern_return_t = host_processor_info(machHostPort, PROCESSOR_CPU_LOAD_INFO, &self.numCPUsU, &self.cpuInfo, &self.numCpuInfo)
+        self.response.usagePerLogicalCPU = nil
         if result == KERN_SUCCESS {
             self.usagePerCore = []
             
             if let prevCpuInfo = self.prevCpuInfo {
-                for i in 0 ..< Int32(self.numCPUs) {
+                // Retain CPU IDs for the popup even when a logical CPU has no tick delta.
+                let count = min(self.numCPUsU, self.numCpuInfo / UInt32(CPU_STATE_MAX), self.numPrevCpuInfo / UInt32(CPU_STATE_MAX))
+                var logicalUsage: [Double?] = []
+                for i in 0..<Int32(count) {
                     let user = UInt32(bitPattern: self.cpuInfo[Int(CPU_STATE_MAX * i + CPU_STATE_USER)])
                         &- UInt32(bitPattern: prevCpuInfo[Int(CPU_STATE_MAX * i + CPU_STATE_USER)])
                     let system = UInt32(bitPattern: self.cpuInfo[Int(CPU_STATE_MAX * i + CPU_STATE_SYSTEM)])
@@ -60,9 +56,14 @@ internal class LoadReader: Reader<CPU_Load> {
                     let inUse = UInt64(user) + UInt64(system) + UInt64(nice)
                     let total = inUse + UInt64(idle)
                     if total != 0 {
-                        self.usagePerCore.append(min(1, Double(inUse) / Double(total)))
+                        let usage = min(1, Double(inUse) / Double(total))
+                        self.usagePerCore.append(usage)
+                        logicalUsage.append(usage)
+                    } else {
+                        logicalUsage.append(nil)
                     }
                 }
+                self.response.usagePerLogicalCPU = logicalUsage
             }
             let showHyperthratedCores = Store.shared.bool(key: "CPU_hyperhreading", defaultValue: false)
             if showHyperthratedCores || !self.hasHyperthreadingCores {

@@ -14,9 +14,11 @@ import Cocoa
 public struct DoubleValue {
     public var ts: Date = Date()
     public let value: Double
+    let lowerValue: Double?
     
-    public init(_ value: Double = 0, at date: Date = Date()) {
+    public init(_ value: Double = 0, at date: Date = Date(), lowerValue: Double? = nil) {
         self.value = value
+        self.lowerValue = lowerValue
         self.ts = date
     }
 }
@@ -221,6 +223,8 @@ public struct SColor: KeyValue_p, Equatable {
 }
 
 extension SColor: CaseIterable {
+    public static let summaryBlue = SColor.custom(NSColor(srgbRed: 17/255, green: 227/255, blue: 250/255, alpha: 1))
+
     public static var utilization: SColor { SColor(key: "utilization", value: "Based on utilization", additional: NSColor.black) }
     public static var pressure: SColor { SColor(key: "pressure", value: "Based on pressure", additional: NSColor.black) }
     public static var cluster: SColor { SColor(key: "cluster", value: "Based on cluster", additional: NSColor.controlAccentColor) }

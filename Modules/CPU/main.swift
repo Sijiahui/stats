@@ -12,6 +12,7 @@ import Kit
 public struct CPU_Load: Codable, RemoteType {
     public var totalUsage: Double = 0
     var usagePerCore: [Double] = []
+    var usagePerLogicalCPU: [Double?]? = nil
     var usageECores: Double? = nil
     var usagePCores: Double? = nil
     var usageSCores: Double? = nil
@@ -20,6 +21,11 @@ public struct CPU_Load: Codable, RemoteType {
     var userLoad: Double = 0
     var idleLoad: Double = 0
     
+    private enum CodingKeys: String, CodingKey {
+        case totalUsage, usagePerCore, usageECores, usagePCores, usageSCores
+        case systemLoad, userLoad, idleLoad
+    }
+
     public func remote() -> String? {
         var string = "1,1,\((self.totalUsage * 10000).rounded() / 10000),\(self.usagePerCore.count)"
         for c in self.usagePerCore {
@@ -85,8 +91,9 @@ public class CPU: Module {
         }
         return color.additional as! NSColor
     }
-    private var userColor: NSColor {
-        let color = SColor.secondBlue
+    private var userColor: NSColor { self.userColor(defaultColor: .secondBlue) }
+
+    private func userColor(defaultColor color: SColor) -> NSColor {
         let key = Store.shared.string(key: "\(self.config.name)_userColor", defaultValue: color.key)
         if let c = SColor.fromString(key).additional as? NSColor {
             return c
@@ -250,10 +257,7 @@ public class CPU: Module {
                 }
                 widget.setValue(val)
             case let widget as PieChart:
-                widget.setValue([
-                    ColorValue(value.systemLoad, color: self.systemColor),
-                    ColorValue(value.userLoad, color: self.userColor)
-                ])
+                widget.setValue([ColorValue(value.totalUsage, color: self.userColor(defaultColor: .summaryBlue))])
             case let widget as Tachometer:
                 widget.setValue([
                     ColorValue(value.systemLoad, color: self.systemColor),

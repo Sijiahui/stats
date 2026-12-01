@@ -356,6 +356,7 @@ public class LineChartView: ChartView {
     private var flipY: Bool = false
     private var minMax: Bool = false
     private var color: NSColor
+    private var stackedColors: (lower: NSColor, upper: NSColor)?
     private var suffix: String
     private var toolTipFunc: ((DoubleValue) -> String)?
     private var isTooltipEnabled: Bool = true
@@ -384,11 +385,13 @@ public class LineChartView: ChartView {
         fixedScale: Double = 1,
         zeroValue: Double = 0.01,
         animation: Bool = true,
-        history: LineChartData? = nil
+        history: LineChartData? = nil,
+        stackedColors: (lower: NSColor, upper: NSColor)? = nil
     ) {
         self.history = history ?? LineChartData(capacity: num)
         self.suffix = suffix
         self.color = color
+        self.stackedColors = stackedColors
         self.scale = scale
         self.fixedScale = fixedScale
         self.zeroValue = zeroValue
@@ -433,6 +436,7 @@ public class LineChartView: ChartView {
     internal func drawChart() {
         var originalPoints: [DoubleValue?] = []
         var shadowPoints: [DoubleValue?] = []
+        var stackedColors: (lower: NSColor, upper: NSColor)?
         var transparent: Bool = true
         var gradientFill: Bool = true
         var flipY: Bool = false
@@ -449,6 +453,7 @@ public class LineChartView: ChartView {
         self.read {
             originalPoints = self.history.snapshot()
             shadowPoints = self.shadowPoints
+            stackedColors = self.stackedColors
             transparent = self.transparent
             gradientFill = self.gradientFill
             flipY = self.flipY
@@ -512,10 +517,29 @@ public class LineChartView: ChartView {
                 y = height - y
             }
             
-            let point = CGPoint(
+            var point = CGPoint(
                 x: yLegendWidth + CGFloat(i) * xRatio,
                 y: y + xLegendHeight
             )
+            if let stackedColors, let lowerValue = v.lowerValue {
+                let scaledLower = scaleValue(
+                    scale: scale, value: min(max(lowerValue, 0), v.value), maxValue: maxValue,
+                    zeroValue: zeroValue, maxHeight: height, limit: fixedScale
+                )
+                let totalHeight = min(max(flipY ? height - y : y, 0), height)
+                let lowerHeight = min(max(scaledLower, 0), totalHeight)
+                let barWidth = max(offset, xRatio * 0.8)
+                let barX = max(yLegendWidth, point.x - barWidth / 2)
+                let width = min(point.x + barWidth / 2, yLegendWidth + chartWidth) - barX
+                let lowerY = flipY ? zero - lowerHeight : zero
+                let upperY = flipY ? zero - totalHeight : zero + lowerHeight
+                stackedColors.lower.setFill()
+                NSRect(x: barX, y: lowerY, width: width, height: lowerHeight).fill()
+                stackedColors.upper.setFill()
+                NSRect(x: barX, y: upperY, width: width, height: totalHeight - lowerHeight).fill()
+                // Keep the existing chart color preference on the total outline.
+                point.y = flipY ? zero - totalHeight : zero + totalHeight
+            }
             line.append(point)
             if needList {
                 list.append((value: v, point: point))
@@ -544,6 +568,7 @@ public class LineChartView: ChartView {
             lineColor.set()
             path.lineWidth = offset
             path.stroke()
+            guard stackedColors == nil else { continue }
             
             path = path.copy() as! NSBezierPath
             path.line(to: CGPoint(x: linePoints[linePoints.count-1].x, y: zero))
@@ -676,6 +701,11 @@ public class LineChartView: ChartView {
         }
     }
     
+    public func setStackedColors(lower: NSColor, upper: NSColor) {
+        self.write { self.stackedColors = (lower, upper) }
+        self.displayIfVisible()
+    }
+
     public override func updateTrackingAreas() {
         self.trackingAreas.forEach({ self.removeTrackingArea($0) })
         if self.tooltipEnabledSnapshot {
@@ -1157,7 +1187,7 @@ public class PieChartView: ChartView {
         self.fadeOrDisplay()
     }
     
-    public func setText(_ value: String) {
+    public func setText(_ value: String?) {
         self.write { self.text = value }
         self.displayIfVisible()
     }
@@ -1380,7 +1410,7 @@ public class GaugeChartView: ChartView {
 }
 
 public class ColumnChartView: ChartView {
-    private var values: [ColorValue] = []
+    private var values: [ColorValue?] = []
     private var cursor: CGPoint? = nil
     
     public init(frame: NSRect = NSRect.zero, num: Int, animation: Bool = true) {
@@ -1405,7 +1435,7 @@ public class ColumnChartView: ChartView {
     }
     
     public override func draw(_ dirtyRect: NSRect) {
-        var values: [ColorValue] = []
+        var values: [ColorValue?] = []
         self.read {
             values = self.values
         }
@@ -1419,7 +1449,7 @@ public class ColumnChartView: ChartView {
         let partitionSize: CGSize = CGSize(width: (self.frame.width - (count*spacing)) / count, height: self.frame.height)
         let radius: CGFloat = min(3, partitionSize.width/2)
         
-        var list: [(value: Double, path: NSBezierPath)] = []
+        var list: [(value: Double?, path: NSBezierPath)] = []
         var x: CGFloat = 0
         for i in 0..<values.count {
             let track = NSBezierPath(
@@ -1431,8 +1461,8 @@ public class ColumnChartView: ChartView {
             track.close()
             
             let value = values[i]
-            let color = value.color ?? .controlAccentColor
-            let h = min(max(0, CGFloat(value.value) * partitionSize.height), partitionSize.height)
+            let color = value?.color ?? .controlAccentColor
+            let h = min(max(0, CGFloat(value?.value ?? 0) * partitionSize.height), partitionSize.height)
             
             if h > 0 {
                 let fill = NSBezierPath(
@@ -1452,23 +1482,28 @@ public class ColumnChartView: ChartView {
             }
             
             x += partitionSize.width + spacing
-            list.append((value: value.value, path: track))
+            list.append((value: value?.value, path: track))
         }
         
         if let p = self.cursor {
             let matchingBlock = list.first(where: { $0.path.contains(p) })
             if let block = matchingBlock {
-                let value = "\(Int(block.value.rounded(toPlaces: 2) * 100))%"
+                let value = block.value.map { "\(Int($0.rounded(toPlaces: 2) * 100))%" } ?? "—"
                 drawToolTip(self.bounds, p, value: value)
             }
         }
     }
     
     public func setValues(_ values: [ColorValue]) {
-        self.write { self.values = sanitized(values) }
+        self.write { self.values = sanitized(values).map(Optional.some) }
         self.fadeOrDisplay()
     }
     
+    public func setSamples(_ values: [ColorValue?]) {
+        self.write { self.values = values.map { sample in sample.flatMap { $0.value.isFinite ? $0 : nil } } }
+        self.fadeOrDisplay()
+    }
+
     public override func mouseEntered(with event: NSEvent) {
         self.cursor = self.convert(event.locationInWindow, from: nil)
         self.needsDisplay = true

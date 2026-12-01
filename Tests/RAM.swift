@@ -10,9 +10,32 @@
 //
 
 import XCTest
-import RAM
+@testable import RAM
 
 class RAM: XCTestCase {
+    func testPressurePercentageAvailability() {
+        XCTAssertNil(Pressure(level: 1, value: .normal, percentage: nil).fraction)
+        XCTAssertNil(Pressure(level: 0, value: .normal, percentage: 50).measuredLevel)
+        XCTAssertNil(Pressure(level: 1, value: .normal, percentage: 101).fraction)
+        XCTAssertEqual(Pressure(level: 1, value: .normal, percentage: 0).fraction, 0)
+        XCTAssertEqual(Pressure(level: 2, value: .warning, percentage: 73).measuredLevel, .warning)
+        XCTAssertEqual(Pressure(level: 4, value: .critical, percentage: 100).fraction, 1)
+    }
+
+    func testMeasuredUsageRequiresKnownTotal() {
+        var load = RAM_Usage(
+            total: 0, used: 0, free: 0, active: 0, inactive: 0, wired: 0, compressed: 0, app: 0, cache: 0,
+            swap: Swap(total: 0, used: 0, free: 0), pressure: Pressure(level: 0, value: .normal, percentage: nil),
+            swapins: 0, swapouts: 0
+        )
+        XCTAssertNil(load.measuredUsage)
+        load.total = 100
+        load.free = 44
+        XCTAssertEqual(load.measuredUsage, 0.56)
+        load.free = -1
+        XCTAssertEqual(load.measuredUsage, 1)
+    }
+
     func testProcessReader_parseProcess() throws {
         var process = ProcessReader.parseProcess("3127  lldb-rpc-server  611M")
         XCTAssertEqual(process.pid, 3127)

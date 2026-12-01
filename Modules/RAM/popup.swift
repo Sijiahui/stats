@@ -16,16 +16,13 @@ internal class Popup: PopupWrapper {
     private let chartHistory = LineChartData(capacity: 180)
     
     private let chartHeight: CGFloat = 90 + Constants.Popup.separatorHeight
-    private let detailsHeight: CGFloat = (22*6) + Constants.Popup.separatorHeight + 16
+    private let detailsHeight: CGFloat = (22*5) + Constants.Popup.separatorHeight
     private let processHeight: CGFloat = 22
     
     private var usageField: NSTextField? = nil
-    private var pressurePercentageField: NSTextField? = nil
-    private var usedField: NSTextField? = nil
     private var freeField: NSTextField? = nil
     
     private var appField: NSTextField? = nil
-    private var inactiveField: NSTextField? = nil
     private var wiredField: NSTextField? = nil
     private var compressedField: NSTextField? = nil
     private var swapField: NSTextField? = nil
@@ -38,8 +35,8 @@ internal class Popup: PopupWrapper {
     private var sliderView: NSView? = nil
     
     private var chart: LineChartView? = nil
-    private var bar: BarChartView? = nil
-    private var circle: PieChartView? = nil
+    private var usageRing: PieChartView? = nil
+    private var pressureRing: PieChartView? = nil
     private let processesCache = PopupCache<[TopProcess]>()
     
     private let loadCache = PopupCache<RAM_Usage>()
@@ -59,11 +56,11 @@ internal class Popup: PopupWrapper {
     private var lineChartFixedScale: Double = 1
     private var chartPrefSection: PreferencesSection? = nil
     
-    private var appColorState: SColor = .secondBlue
-    private var appColor: NSColor { self.appColorState.additional as? NSColor ?? NSColor.systemRed }
-    private var wiredColorState: SColor = .secondOrange
+    private var appColorState: SColor = .summaryBlue
+    private var appColor: NSColor { self.appColorState.additional as? NSColor ?? .systemCyan }
+    private var wiredColorState = SColor.custom(NSColor(srgbRed: 254/255, green: 51/255, blue: 57/255, alpha: 1))
     private var wiredColor: NSColor { self.wiredColorState.additional as? NSColor ?? NSColor.systemBlue }
-    private var compressedColorState: SColor = .pink
+    private var compressedColorState = SColor.custom(NSColor(srgbRed: 106/255, green: 78/255, blue: 230/255, alpha: 1))
     private var compressedColor: NSColor { self.compressedColorState.additional as? NSColor ?? NSColor.lightGray }
     private var freeColorState: SColor = .lightGray
     private var freeColor: NSColor { self.freeColorState.additional as? NSColor ?? NSColor.systemBlue }
@@ -77,9 +74,9 @@ internal class Popup: PopupWrapper {
         self.distribution = .fill
         self.spacing = 0
         
-        self.appColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_appColor", defaultValue: self.appColorState.key))
-        self.wiredColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_wiredColor", defaultValue: self.wiredColorState.key))
-        self.compressedColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_compressedColor", defaultValue: self.compressedColorState.key))
+        self.appColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_appColor", defaultValue: self.appColorState.key), defaultValue: self.appColorState)
+        self.wiredColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_wiredColor", defaultValue: self.wiredColorState.key), defaultValue: self.wiredColorState)
+        self.compressedColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_compressedColor", defaultValue: self.compressedColorState.key), defaultValue: self.compressedColorState)
         self.freeColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_freeColor", defaultValue: self.freeColorState.key))
         self.chartColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_chartColor", defaultValue: self.chartColorState.key))
         self.lineChartHistory = Store.shared.int(key: "\(self.title)_lineChartHistory", defaultValue: self.lineChartHistory)
@@ -94,20 +91,17 @@ internal class Popup: PopupWrapper {
     
     public override func loadContent() {
         self.addSection(self.initDashboard())
-        self.addSection(self.initChart())
         self.addSection(self.initDetails())
         self.addSection(self.initProcesses())
+        self.addSection(self.initChart())
         
         self.resizeToFitContent()
     }
     
     public override func unloadContent() {
         self.usageField = nil
-        self.pressurePercentageField = nil
-        self.usedField = nil
         self.freeField = nil
         self.appField = nil
-        self.inactiveField = nil
         self.wiredField = nil
         self.compressedField = nil
         self.swapField = nil
@@ -117,8 +111,8 @@ internal class Popup: PopupWrapper {
         self.compressedColorView = nil
         self.freeColorView = nil
         self.chart = nil
-        self.bar = nil
-        self.circle = nil
+        self.usageRing = nil
+        self.pressureRing = nil
         self.processes = nil
         self.processesView = nil
     }
@@ -139,51 +133,60 @@ internal class Popup: PopupWrapper {
     // MARK: - Views
     
     private func initDashboard() -> NSView {
-        let view: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: Constants.Popup.dashboardHeight))
-        view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
+        let view = NSStackView()
         view.orientation = .horizontal
         view.distribution = .fillEqually
+        view.alignment = .top
         view.spacing = Constants.Popup.margins
-        view.edgeInsets = .init(top: Constants.Popup.margins, left: Constants.Popup.margins, bottom: Constants.Popup.margins, right: Constants.Popup.margins)
-        
-        let chart = PieChartView(drawValue: true, lineWidth: 10)
-        chart.toolTip = localizedString("Memory usage")
-        self.circle = chart
-        
-        let details = NSStackView()
-        details.orientation = .vertical
-        details.alignment = .leading
-        details.spacing = Constants.Popup.spacing*2
-        
-        let usage = PopupDashboardDetailsRow(
-            icon: "memorychip",
-            title: localizedString("Usage"),
-            dafaultValue: "n/a"
-        )
-        self.usageField = usage.valueView
-        let pressure = PopupDashboardDetailsRow(
-            icon: "waveform.path.ecg",
-            title: localizedString("Memory pressure"),
-            dafaultValue: "n/a"
-        )
-        self.pressurePercentageField = pressure.valueView
-        let swap = PopupDashboardDetailsRow(
-            icon: "clock",
-            title: "SWAP",
-            dafaultValue: "n/a"
-        )
-        self.swapField = swap.valueView
-        
-        details.addArrangedSubview(usage)
-        details.addArrangedSubview(pressure)
-        details.addArrangedSubview(swap)
-        
-        view.addArrangedSubview(chart)
-        view.addArrangedSubview(details)
-        
+        view.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 2, right: 8)
+
+        let (pressure, pressureRing, pressureStatus) = self.makeGauge(localizedString("Memory pressure"))
+        self.pressureRing = pressureRing
+        self.pressureField = pressureStatus
+        view.addArrangedSubview(pressure)
+
+        let (usage, usageRing, usageStatus) = self.makeGauge(localizedString("Memory usage"))
+        self.usageRing = usageRing
+        self.usageField = usageStatus
+        view.addArrangedSubview(usage)
+
         return view
     }
-    
+
+    private func makeGauge(_ title: String) -> (NSStackView, PieChartView, NSTextField) {
+        let gauge = NSStackView()
+        gauge.orientation = .vertical
+        gauge.alignment = .centerX
+        gauge.spacing = 3
+
+        let ring = PieChartView(drawValue: true, animation: false, lineCap: .butt, lineWidth: 7)
+        ring.setText("—")
+        ring.toolTip = title
+        ring.setAccessibilityLabel(title)
+        ring.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        ring.heightAnchor.constraint(equalTo: ring.widthAnchor).isActive = true
+
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.alignment = .center
+        label.lineBreakMode = .byTruncatingTail
+        label.toolTip = title
+
+        let status = NSTextField(labelWithString: "—")
+        status.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        status.textColor = .secondaryLabelColor
+        status.alignment = .center
+        status.lineBreakMode = .byTruncatingTail
+
+        gauge.addArrangedSubview(ring)
+        gauge.addArrangedSubview(label)
+        gauge.addArrangedSubview(status)
+        label.widthAnchor.constraint(equalTo: gauge.widthAnchor).isActive = true
+        status.widthAnchor.constraint(equalTo: gauge.widthAnchor).isActive = true
+
+        return (gauge, ring, status)
+    }
+
     private func initChart() -> NSView  {
         let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.chartHeight))
         view.heightAnchor.constraint(equalToConstant: self.chartHeight).isActive = true
@@ -206,16 +209,12 @@ internal class Popup: PopupWrapper {
         container.orientation = .vertical
         container.spacing = 0
         
-        self.usedField = popupRow(container, title: "\(localizedString("Used")):", value: "").1
-        let bar = BarChartView(size: 10, horizontal: true)
-        container.addArrangedSubview(bar)
-        self.bar = bar
-        (self.appColorView, _, self.appField) = popupWithColorRow(container, color: self.appColor, title: "\(localizedString("App")):", value: "")
-        (self.wiredColorView, _, self.wiredField) = popupWithColorRow(container, color: self.wiredColor, title: "\(localizedString("Wired")):", value: "")
-        (self.compressedColorView, _, self.compressedField) = popupWithColorRow(container, color: self.compressedColor, title: "\(localizedString("Compressed")):", value: "")
-        (self.freeColorView, _, self.freeField) = popupWithColorRow(container, color: self.freeColor.withAlphaComponent(0.5), title: "\(localizedString("Free")):", value: "")
-        self.pressureField = popupRow(container, title: "\(localizedString("Memory pressure")):", value: "").1
-        
+        (self.appColorView, _, self.appField) = popupWithColorRow(container, color: self.appColor, title: localizedString("App"), value: "—")
+        (self.wiredColorView, _, self.wiredField) = popupWithColorRow(container, color: self.wiredColor, title: localizedString("Wired"), value: "—")
+        (self.compressedColorView, _, self.compressedField) = popupWithColorRow(container, color: self.compressedColor, title: localizedString("Compressed"), value: "—")
+        (self.freeColorView, _, self.freeField) = popupWithColorRow(container, color: self.freeColor.withAlphaComponent(0.5), title: localizedString("Free"), value: "—")
+        self.swapField = popupRow(container, title: localizedString("Swap"), value: "—").1
+
         view.addSubview(separator)
         view.addSubview(container)
         
@@ -248,43 +247,70 @@ internal class Popup: PopupWrapper {
         let date = Date()
         self.apply(value, to: self.loadCache, render: self.renderLoad)
         DispatchQueue.main.async {
-            let sample = DoubleValue(value.usage, at: date)
+            guard let usage = value.measuredUsage else { return }
+            let sample = DoubleValue(usage, at: date)
             self.chartHistory.append(sample)
             self.chart?.historyUpdated()
         }
     }
     
     private func renderLoad(_ value: RAM_Usage) {
-        self.appField?.stringValue = Units(bytes: Int64(value.app)).getReadableMemory(style: .memory)
-        self.inactiveField?.stringValue = Units(bytes: Int64(value.inactive)).getReadableMemory(style: .memory)
-        self.wiredField?.stringValue = Units(bytes: Int64(value.wired)).getReadableMemory(style: .memory)
-        self.compressedField?.stringValue = Units(bytes: Int64(value.compressed)).getReadableMemory(style: .memory)
-        self.swapField?.stringValue = Units(bytes: Int64(value.swap.used)).getReadableMemory(style: .memory)
-        self.pressurePercentageField?.stringValue = value.pressure.percentage.map { "\($0)%" } ?? "n/a"
-        self.pressureField?.stringValue = localizedString(value.pressure.value.rawValue.capitalized)
-        
-        let used = Units(bytes: Int64(value.used)).getReadableMemory(style: .memory)
-        self.usageField?.stringValue = used
-        self.usedField?.stringValue = used
-        self.freeField?.stringValue = Units(bytes: Int64(value.free)).getReadableMemory(style: .memory)
-        
-        let values = [
-            ColorValue(value.app/value.total, color: self.appColor),
-            ColorValue(value.wired/value.total, color: self.wiredColor),
-            ColorValue(value.compressed/value.total, color: self.compressedColor)
-        ]
-        
-        self.circle?.toolTip = "\(localizedString("Memory usage")): \(Int(value.usage*100))%"
-        self.circle?.setValue(value.usage)
-        self.circle?.setSegments(values)
-        self.circle?.setNonActiveSegmentColor(self.freeColor)
-        self.circle?.display()
-        
-        self.bar?.setValues(values)
-        
+        let usage = value.measuredUsage
+        self.appField?.stringValue = self.memoryText(value.app)
+        self.wiredField?.stringValue = self.memoryText(value.wired)
+        self.compressedField?.stringValue = self.memoryText(value.compressed)
+        self.freeField?.stringValue = usage == nil ? "—" : self.memoryText(value.free)
+        self.swapField?.stringValue = self.memoryText(value.swap.used)
+
+        let measurement = usage.map { _ in "\(self.memoryText(value.used)) / \(self.memoryText(value.total))" } ?? "—"
+        self.usageField?.stringValue = measurement
+        self.usageField?.toolTip = measurement
+        let categories = [(value.app, self.appColor), (value.wired, self.wiredColor), (value.compressed, self.compressedColor)]
+            .filter { $0.0.isFinite && $0.0 > 0 }
+        let categoryTotal = categories.reduce(0) { $0 + $1.0 }
+        let segments = usage.map { usage in
+            categories.map { ColorValue($0.0 / categoryTotal * usage, color: $0.1) }
+        } ?? []
+        self.usageRing?.setNonActiveSegmentColor(self.freeColor)
+        self.renderRing(self.usageRing, title: localizedString("Memory usage"), fraction: usage, segments: segments)
+
+        let pressure = value.pressure.fraction
+        let level = value.pressure.measuredLevel
+        if pressure == nil {
+            self.pressureField?.stringValue = localizedString("Unavailable")
+        } else {
+            self.pressureField?.stringValue = level.map { localizedString($0.rawValue.capitalized) } ?? localizedString("Unknown")
+        }
+        let pressureColor: NSColor
+        switch level {
+        case .normal: pressureColor = SColor.summaryBlue.additional as? NSColor ?? .systemCyan
+        case .warning, .critical: pressureColor = level?.pressureColor() ?? .secondaryLabelColor
+        case nil: pressureColor = .secondaryLabelColor
+        }
+        self.renderRing(
+            self.pressureRing, title: localizedString("Memory pressure"), fraction: pressure,
+            segments: pressure.map { [ColorValue($0, color: pressureColor)] } ?? []
+        )
+
         self.chart?.display()
     }
-    
+
+    private func memoryText(_ bytes: Double) -> String {
+        guard let bytes = Int64(exactly: bytes), bytes >= 0 else { return "—" }
+        return Units(bytes: bytes).getReadableMemory(style: .memory)
+    }
+
+    private func renderRing(_ ring: PieChartView?, title: String, fraction: Double?, segments: [ColorValue]) {
+        guard let ring else { return }
+        let value = fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+        ring.setText(fraction == nil ? value : nil)
+        ring.setValue(fraction ?? 0)
+        ring.setSegments(segments)
+        let description = fraction == nil ? localizedString("Unavailable") : value
+        ring.setAccessibilityValue(description)
+        ring.toolTip = "\(title): \(description)"
+    }
+
     public func processCallback(_ list: [TopProcess]) {
         self.apply(list, to: self.processesCache, render: self.renderProcesses)
     }
@@ -302,9 +328,10 @@ internal class Popup: PopupWrapper {
         DispatchQueue.main.async(execute: {
             guard self.contentLoaded, (self.processes?.count ?? 0) != self.numberOfProcesses else { return }
             
-            self.processesView?.removeFromSuperview()
+            guard let view = self.processesView, let index = self.arrangedSubviews.firstIndex(of: view) else { return }
+            view.removeFromSuperview()
             self.processes = nil
-            self.addSection(self.initProcesses())
+            self.addSection(self.initProcesses(), at: index)
             self.replay(self.processesCache, render: self.renderProcesses)
             self.resizeToFitContent()
         })
@@ -381,6 +408,7 @@ internal class Popup: PopupWrapper {
         if let color = self.appColorState.additional as? NSColor {
             self.appColorView?.layer?.backgroundColor = color.cgColor
         }
+        self.replay(self.loadCache, render: self.renderLoad)
     }
     @objc private func toggleWiredColor(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
@@ -389,6 +417,7 @@ internal class Popup: PopupWrapper {
         if let color = self.wiredColorState.additional as? NSColor {
             self.wiredColorView?.layer?.backgroundColor = color.cgColor
         }
+        self.replay(self.loadCache, render: self.renderLoad)
     }
     @objc private func toggleCompressedColor(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
@@ -397,14 +426,16 @@ internal class Popup: PopupWrapper {
         if let color = self.compressedColorState.additional as? NSColor {
             self.compressedColorView?.layer?.backgroundColor = color.cgColor
         }
+        self.replay(self.loadCache, render: self.renderLoad)
     }
     @objc private func toggleFreeColor(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
         self.freeColorState = SColor.fromString(key, defaultValue: self.freeColorState)
         Store.shared.set(key: "\(self.title)_freeColor", value: self.freeColorState.key)
         if let color = self.freeColorState.additional as? NSColor {
-            self.freeColorView?.layer?.backgroundColor = color.cgColor
+            self.freeColorView?.layer?.backgroundColor = color.withAlphaComponent(0.5).cgColor
         }
+        self.replay(self.loadCache, render: self.renderLoad)
     }
     @objc private func toggleChartColor(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
