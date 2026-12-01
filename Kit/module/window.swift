@@ -81,6 +81,10 @@ open class PreviewWrapper: NSStackView {
     }
 }
 
+public enum SettingsTab: String {
+    case module, widgets, popup, notifications
+}
+
 open class Window: NSStackView {
     private var config: module_c
     private var widgets: [SWidget]
@@ -163,6 +167,7 @@ open class Window: NSStackView {
         
         NotificationCenter.default.addObserver(self, selector: #selector(self.listenForOneView), name: .toggleOneView, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.listenForToggleView), name: .togglePreview, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(self.syncModuleSettings), name: .moduleSettingsSync, object: nil)
         
         self.previewView?.widthAnchor.constraint(equalTo: self.widthAnchor).isActive = true
         self.segmentedControl?.widthAnchor.constraint(equalTo: self.widthAnchor, constant: -(Constants.Settings.margin*2)).isActive = true
@@ -173,6 +178,7 @@ open class Window: NSStackView {
     deinit {
         NotificationCenter.default.removeObserver(self, name: .toggleOneView, object: nil)
         NotificationCenter.default.removeObserver(self, name: .togglePreview, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .moduleSettingsSync, object: nil)
     }
     
     required public init?(coder: NSCoder) {
@@ -318,7 +324,7 @@ open class Window: NSStackView {
         tabView.drawsBackground = false
         self.tabView = tabView
         
-        let moduleTab: NSTabViewItem = NSTabViewItem()
+        let moduleTab = NSTabViewItem(identifier: SettingsTab.module.rawValue)
         moduleTab.label = localizedString("Module")
         moduleTab.view = {
             let container = NSStackView()
@@ -333,7 +339,7 @@ open class Window: NSStackView {
         }()
         tabView.addTabViewItem(moduleTab)
         
-        let widgetTab: NSTabViewItem = NSTabViewItem()
+        let widgetTab = NSTabViewItem(identifier: SettingsTab.widgets.rawValue)
         widgetTab.label = localizedString("Widgets")
         widgetTab.view = {
             let view = ScrollableStackView(frame: tabView.frame)
@@ -345,7 +351,7 @@ open class Window: NSStackView {
         tabView.addTabViewItem(widgetTab)
         
         if self.isPopupSettingsAvailable {
-            let popupTab: NSTabViewItem = NSTabViewItem()
+            let popupTab = NSTabViewItem(identifier: SettingsTab.popup.rawValue)
             popupTab.label = localizedString("Popup")
             popupTab.view = {
                 let view = ScrollableStackView(frame: tabView.frame)
@@ -358,7 +364,7 @@ open class Window: NSStackView {
         }
         
         if self.isNotificationsSettingsAvailable {
-            let notificationsTab: NSTabViewItem = NSTabViewItem()
+            let notificationsTab = NSTabViewItem(identifier: SettingsTab.notifications.rawValue)
             notificationsTab.label = localizedString("Notifications")
             notificationsTab.view = {
                 let view = ScrollableStackView(frame: tabView.frame)
@@ -443,6 +449,26 @@ open class Window: NSStackView {
         }
     }
     
+    public var isShowingSettings: Bool { !(self.settingsView?.isHidden ?? true) }
+
+    public func showSettings(tab: SettingsTab? = nil) {
+        self.previewView?.isHidden = true
+        self.settingsView?.isHidden = false
+        guard let tab, let tabView = self.tabView,
+              let index = tabView.tabViewItems.firstIndex(where: { $0.identifier as? String == tab.rawValue }) else { return }
+        self.segmentedControl?.selectedSegment = index
+        tabView.selectTabViewItem(at: index)
+    }
+
+    @objc private func syncModuleSettings(_ notification: Notification) {
+        guard notification.userInfo?["module"] as? String == self.config.name else { return }
+        if let source = notification.object as? NSView, let settings = self.moduleSettings, source === settings {
+            self.loadPopupSettings()
+        } else {
+            self.loadModuleSettings()
+        }
+    }
+
     @objc func switchTabs(sender: NSSegmentedControl) {
         self.tabView?.selectTabViewItem(at: sender.selectedSegment)
     }

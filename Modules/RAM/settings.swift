@@ -84,6 +84,8 @@ internal class Settings: NSStackView, Settings_v, NSTextFieldDelegate {
     }
     
     public func load(widgets: [widget_t]) {
+        self.numberOfProcesses = Store.shared.int(key: "\(self.title)_processes", defaultValue: 8)
+        self.combinedProcessesState = Store.shared.bool(key: "\(self.title)_combinedProcesses", defaultValue: false)
         self.subviews.forEach{ $0.removeFromSuperview() }
         
         self.addArrangedSubview(PreferencesSection([
@@ -164,6 +166,7 @@ internal class Settings: NSStackView, Settings_v, NSTextFieldDelegate {
             self.numberOfProcesses = value
             Store.shared.set(key: "\(self.title)_processes", value: value)
             self.callbackWhenUpdateNumberOfProcesses()
+            NotificationCenter.default.post(name: .moduleSettingsSync, object: self, userInfo: ["module": self.title])
         }
     }
     @objc private func toggleSplitValue(_ sender: NSControl) {
@@ -174,7 +177,8 @@ internal class Settings: NSStackView, Settings_v, NSTextFieldDelegate {
     @objc private func toggleCombinedProcesses(_ sender: NSControl) {
         self.combinedProcessesState = controlState(sender)
         Store.shared.set(key: "\(self.title)_combinedProcesses", value: self.combinedProcessesState)
-        self.callback()
+        self.callbackWhenUpdateNumberOfProcesses()
+        NotificationCenter.default.post(name: .moduleSettingsSync, object: self, userInfo: ["module": self.title])
     }
     
     func controlTextDidChange(_ notification: Notification) {

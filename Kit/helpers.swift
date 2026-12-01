@@ -1498,6 +1498,7 @@ public class AppIcon: NSImageView {
         super.init(frame: NSRect(x: 0, y: 3, width: AppIcon.size.width, height: AppIcon.size.height))
         
         self.image = NSImage(named: NSImage.Name("MenuBarIcon"))
+            ?? NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "Stats")
         self.imageScaling = .scaleProportionallyDown
     }
     
@@ -2322,19 +2323,20 @@ public class LinkButton: NSButton {
 }
 
 public class ColorBlock: NSView {
-    public init(frame: CGRect? = nil, toolTip: String? = nil, color: NSColor? = nil) {
-        super.init(frame: frame != nil ? frame! : NSRect(x: 0, y: 0, width: 10, height: 10))
+    public init(frame: CGRect? = nil, toolTip: String? = nil, color: NSColor? = nil, circular: Bool = false) {
+        let size: CGFloat = circular ? 8 : 10
+        super.init(frame: frame != nil ? frame! : NSRect(x: 0, y: 0, width: size, height: size))
         
         self.wantsLayer = true
         self.layer?.backgroundColor = (color != nil ? color! : NSColor.lightGray.withAlphaComponent(0.75)).cgColor
-        self.layer?.cornerRadius = 3
+        self.layer?.cornerRadius = circular ? size / 2 : 3
         
         if let toolTip {
             self.toolTip = toolTip
         }
         
-        self.widthAnchor.constraint(equalToConstant: 10).isActive = true
-        self.heightAnchor.constraint(equalToConstant: 10).isActive = true
+        self.widthAnchor.constraint(equalToConstant: size).isActive = true
+        self.heightAnchor.constraint(equalToConstant: size).isActive = true
     }
     
     required init?(coder: NSCoder) {
@@ -2391,6 +2393,31 @@ public class PopupButton: NSButton {
         fatalError("init(coder:) has not been implemented")
     }
     
+    public init(toolTip: String? = nil, image: NSImage, size: NSSize = NSSize(width: 22, height: 22), iconSize: CGFloat = 19, action: (() -> Void)? = nil) {
+        self.callback = action
+
+        super.init(frame: NSRect(origin: .zero, size: size))
+
+        let icon = (image.copy() as? NSImage) ?? image
+        icon.isTemplate = false
+        icon.size = NSSize(width: iconSize, height: iconSize)
+        self.translatesAutoresizingMaskIntoConstraints = false
+        self.bezelStyle = .regularSquare
+        self.isBordered = false
+        self.imageScaling = .scaleProportionallyDown
+        self.contentTintColor = nil
+        self.focusRingType = .none
+        self.refusesFirstResponder = true
+        (self.cell as? NSButtonCell)?.highlightsBy = .contentsCellMask
+        self.image = icon
+        self.toolTip = toolTip
+        self.action = #selector(self.click)
+        self.target = self
+
+        self.widthAnchor.constraint(equalToConstant: size.width).isActive = true
+        self.heightAnchor.constraint(equalToConstant: size.height).isActive = true
+    }
+
     @objc private func click() {
         self.callback?()
         if self.currentState != nil {
@@ -2599,5 +2626,312 @@ public class PopupValuesBlocks: NSStackView {
         header.widthAnchor.constraint(lessThanOrEqualTo: block.widthAnchor).isActive = true
         field.widthAnchor.constraint(equalTo: block.widthAnchor).isActive = true
         return field
+    }
+}
+
+public class PopupCardView: NSStackView {
+    private var heading: NSTextField?
+    public var sectionTitleColor: NSColor {
+        didSet { self.heading?.textColor = self.sectionTitleColor }
+    }
+
+    public init(_ title: String? = nil, detail: NSTextField? = nil, titleColor: NSColor = (SColor.summaryBlue.additional as? NSColor) ?? .systemBlue) {
+        self.sectionTitleColor = titleColor
+        super.init(frame: .zero)
+        self.orientation = .vertical
+        self.alignment = .centerX
+        self.spacing = 5
+        self.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+        self.wantsLayer = true
+        self.layer?.cornerRadius = 9
+        self.layer?.borderWidth = 0.5
+        if let title {
+            let heading = NSTextField(labelWithString: title)
+            heading.font = .systemFont(ofSize: 12, weight: .semibold)
+            heading.textColor = titleColor
+            self.heading = heading
+            let fields: [NSView] = [heading, NSView()] + (detail.map { [$0] } ?? [])
+            let header = NSStackView(views: fields)
+            header.alignment = .centerY
+            self.addRow(header)
+        }
+        self.updateLayer()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override var wantsUpdateLayer: Bool { true }
+    public override var mouseDownCanMoveWindow: Bool { true }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        self.needsDisplay = true
+    }
+
+    public override func updateLayer() {
+        self.effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.layer?.backgroundColor = (self.isDarkMode ? NSColor.white.withAlphaComponent(0.045) : .white).cgColor
+            self.layer?.borderColor = (self.isDarkMode ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)).cgColor
+        }
+    }
+
+    public func addRow(_ row: NSView) {
+        self.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: self.widthAnchor, constant: -20).isActive = true
+    }
+
+    public func addValueRow(_ title: String, color: NSColor? = nil) -> (ColorBlock?, NSTextField) {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 11)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let value = NSTextField(labelWithString: "—")
+        value.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let dot = color.map { ColorBlock(color: $0, circular: true) }
+        let views: [NSView] = (dot.map { [$0] } ?? []) + [label, NSView(), value]
+        let row = NSStackView(views: views)
+        row.spacing = 5
+        row.alignment = .centerY
+        self.addRow(row)
+        return (dot, value)
+    }
+}
+
+public final class PopupProgressBarView: NSView {
+    private var progress: Double
+    private var fillColor: NSColor
+    private let barHeight: CGFloat
+
+    public init(progress: Double = 0, color: NSColor = (SColor.summaryBlue.additional as? NSColor) ?? .systemBlue, height: CGFloat = 6) {
+        self.progress = Self.clamp(progress)
+        self.fillColor = color
+        self.barHeight = height
+        super.init(frame: .zero)
+        self.heightAnchor.constraint(equalToConstant: height).isActive = true
+        self.setAccessibilityElement(true)
+        self.setAccessibilityRole(.progressIndicator)
+        self.updateAccessibility()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public func setProgress(_ value: Double) {
+        let clamped = Self.clamp(value)
+        guard abs(clamped - self.progress) > 0.0001 else { return }
+        self.progress = clamped
+        self.updateAccessibility()
+        self.needsDisplay = true
+    }
+
+    public func setFillColor(_ color: NSColor) {
+        self.fillColor = color
+        self.needsDisplay = true
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        self.needsDisplay = true
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard self.bounds.width > 0, self.bounds.height > 0 else { return }
+
+        let radius = self.bounds.height / 2
+        let trackPath = NSBezierPath(roundedRect: self.bounds, xRadius: radius, yRadius: radius)
+        let trackColor: NSColor = self.isDarkMode
+            ? NSColor.white.withAlphaComponent(0.16)
+            : NSColor.black.withAlphaComponent(0.10)
+        trackColor.setFill()
+        trackPath.fill()
+
+        guard self.progress > 0 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        trackPath.addClip()
+        let fillWidth = max(self.bounds.height, self.bounds.width * CGFloat(self.progress))
+        let fillRect = NSRect(x: self.bounds.minX, y: self.bounds.minY, width: min(self.bounds.width, fillWidth), height: self.bounds.height)
+        let fillPath = NSBezierPath(roundedRect: fillRect, xRadius: radius, yRadius: radius)
+        self.fillColor.setFill()
+        fillPath.fill()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private func updateAccessibility() {
+        self.setAccessibilityValue("\(Int((self.progress * 100).rounded()))%")
+    }
+
+    private static func clamp(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(max(value, 0), 1)
+    }
+}
+
+public class PopupLauncherBar: PopupCardView {
+    static let applicationPaths = [
+        ("Open Activity Monitor", "Activity Monitor"),
+        ("Open Console", "Console"),
+        ("Open Terminal", "Terminal"),
+        ("Open System Information", "System Information")
+    ].map { (label: $0.0, name: $0.1, path: "/System/Applications/Utilities/\($0.1).app") }
+
+    static var settingsIcon: NSImage {
+        Bundle.main.image(forResource: "Stats")
+            ?? NSApplication.shared.applicationIconImage
+            ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+    }
+
+    public init(module: ModuleType) {
+        super.init()
+        let row = NSStackView()
+        row.distribution = .equalCentering
+        for (label, app, path) in Self.applicationPaths {
+            let icon = NSWorkspace.shared.icon(forFile: path)
+            let button = PopupButton(toolTip: localizedString(label), image: icon) { [weak self] in
+                if app == "Activity Monitor", let tab = module.activityMonitorTab {
+                    UserDefaults(suiteName: "com.apple.ActivityMonitor")?.set(tab, forKey: "SelectedTab")
+                }
+                self?.window?.setIsVisible(false)
+                let url = URL(fileURLWithPath: path)
+                NSWorkspace.shared.open([], withApplicationAt: url, configuration: NSWorkspace.OpenConfiguration())
+            }
+            button.setAccessibilityLabel(localizedString(label))
+            row.addArrangedSubview(button)
+        }
+        let settings = PopupButton(toolTip: localizedString("Settings"), image: Self.settingsIcon) { [weak self] in
+            self?.window?.setIsVisible(false)
+            NotificationCenter.default.post(name: .toggleSettings, object: nil, userInfo: ["module": module.stringValue, "tab": "popup"])
+        }
+        settings.setAccessibilityLabel(localizedString("Settings"))
+        row.addArrangedSubview(settings)
+        self.addRow(row)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+public enum GPUMemoryLimit {
+    public static func bytes(wiredLimitMB: Int64, recommendedMaxWorkingSetSize: UInt64?, physicalMemoryBytes: Int64) -> Double {
+        if wiredLimitMB > 0 { return Double(wiredLimitMB) * 1_048_576 }
+        if let workingSet = recommendedMaxWorkingSetSize, workingSet > 0 { return Double(workingSet) }
+        if physicalMemoryBytes > 0 { return Double(physicalMemoryBytes) }
+        return 0
+    }
+}
+
+public enum CPUProcessNormalization {
+    public static func usage(_ rawPercent: Double, coreCount: Int, normalize: Bool) -> Double {
+        guard rawPercent.isFinite else { return 0 }
+        if !normalize { return max(0, rawPercent) }
+        return min(100, max(0, rawPercent / Double(max(1, coreCount))))
+    }
+}
+
+public enum GPUProcessSampling {
+    public struct Client {
+        let pid: Int
+        let name: String
+        let gpuTime: UInt64
+        let queues: Int
+    }
+
+    public struct Usage {
+        public init() {}
+        private var clients: [UInt64: Client] = [:]
+        public private(set) var timestamp: UInt64? = nil
+
+        public mutating func sample(_ clients: [UInt64: Client], at timestamp: UInt64, interval: Double) -> [TopProcess]? {
+            guard let previousTimestamp = self.timestamp, timestamp > previousTimestamp,
+                  Double(timestamp - previousTimestamp) / 1e9 <= max(interval, 1) * 3 else {
+                self.clients = clients
+                self.timestamp = timestamp
+                return nil
+            }
+            let elapsed = timestamp - previousTimestamp
+            guard elapsed >= 250_000_000 else { return nil }
+            defer {
+                self.clients = clients
+                self.timestamp = timestamp
+            }
+
+            var processes: [Int: TopProcess] = [:]
+            for (id, client) in clients {
+                // Client and queue count changes or reset counters need a fresh baseline.
+                guard let previous = self.clients[id], previous.pid == client.pid,
+                      previous.queues == client.queues, client.gpuTime >= previous.gpuTime else { continue }
+                let usage = Double(client.gpuTime - previous.gpuTime) / Double(elapsed) * 100
+                if processes[client.pid] == nil {
+                    processes[client.pid] = TopProcess(pid: client.pid, name: client.name, usage: 0)
+                }
+                processes[client.pid]?.usage += usage
+            }
+
+            return processes.values.sorted {
+                $0.usage != $1.usage ? $0.usage > $1.usage : $0.pid < $1.pid
+            }
+        }
+    }
+
+    public static func resolvedName(_ process: TopProcess) -> TopProcess {
+        var process = process
+        if let app = NSRunningApplication(processIdentifier: pid_t(process.pid)), let name = app.localizedName {
+            process.name = name
+        } else {
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            let length = proc_pidpath(pid_t(process.pid), &buffer, UInt32(buffer.count))
+            if length > 0, let path = String(bytes: buffer.prefix(Int(length)), encoding: .utf8) {
+                process.name = URL(fileURLWithPath: path).lastPathComponent
+            }
+        }
+        return process
+    }
+
+    public static func readClients() -> [UInt64: Client]? {
+        var iterator: io_iterator_t = io_iterator_t()
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOAcceleratorClassName), &iterator) == kIOReturnSuccess else { return nil }
+        defer { IOObjectRelease(iterator) }
+
+        var clients: [UInt64: Client] = [:]
+        var accelerator = IOIteratorNext(iterator)
+        while accelerator != 0 {
+            let service = accelerator
+            defer { IOObjectRelease(service) }
+            var children: io_iterator_t = io_iterator_t()
+            guard IORegistryEntryGetChildIterator(accelerator, kIOServicePlane, &children) == kIOReturnSuccess else { return nil }
+            defer { IOObjectRelease(children) }
+
+            var child = IOIteratorNext(children)
+            while child != 0 {
+                var properties: Unmanaged<CFMutableDictionary>?
+                var id: UInt64 = 0
+                if IORegistryEntryGetRegistryEntryID(child, &id) == kIOReturnSuccess,
+                   IORegistryEntryCreateCFProperties(child, &properties, kCFAllocatorDefault, 0) == kIOReturnSuccess,
+                   let properties = properties?.takeRetainedValue() as? [String: Any], let client = Self.parseClient(properties) {
+                    clients[id] = client
+                }
+                IOObjectRelease(child)
+                child = IOIteratorNext(children)
+            }
+            guard IOIteratorIsValid(children) != 0 else { return nil }
+            accelerator = IOIteratorNext(iterator)
+        }
+        guard IOIteratorIsValid(iterator) != 0 else { return nil }
+        return clients
+    }
+
+    internal static func parseClient(_ properties: [String: Any]) -> Client? {
+        guard let creator = properties["IOUserClientCreator"] as? String, creator.hasPrefix("pid "),
+              let queues = properties["AppUsage"] as? [[String: Any]] else { return nil }
+        let parts = creator.dropFirst(4).split(separator: ",", maxSplits: 1)
+        guard let first = parts.first, let pid = Int(first.trimmingCharacters(in: .whitespaces)), pid > 0 else { return nil }
+        let times = queues.compactMap { ($0["accumulatedGPUTime"] as? NSNumber)?.uint64Value }
+        guard !times.isEmpty else { return nil }
+
+        let name = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : "\(pid)"
+        return Client(pid: pid, name: name, gpuTime: times.reduce(0, +), queues: times.count)
     }
 }

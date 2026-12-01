@@ -13,6 +13,125 @@ import XCTest
 @testable import Kit
 
 class KitTests: XCTestCase {
+    func testPopupSectionLayoutEncodeDecodeRoundTrip() throws {
+        let items = [PopupSectionItem(key: "cpu-cpu", enabled: true), PopupSectionItem(key: "cpu-load", enabled: false)]
+        let data = try PropertyListSerialization.data(fromPropertyList: PopupSectionLayout.encode(items), format: .xml, options: 0)
+        let decoded = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [Any])
+        XCTAssertEqual(PopupSectionLayout.decode(decoded), items)
+    }
+
+    func testPopupSectionLayoutNormalizeHandlesUnknownDuplicatesAndNewKeysBeforeLauncher() {
+        let cpu = PopupSectionItem(key: "cpu-cpu", enabled: true)
+        let processes = PopupSectionItem(key: "cpu-processes", enabled: true)
+        let load = PopupSectionItem(key: "cpu-load", enabled: false)
+        let launcher = PopupSectionItem(key: "cpu-launcher", enabled: true)
+        let unknown = PopupSectionItem(key: "old-key", enabled: true)
+        let disabledCPU = PopupSectionItem(key: cpu.key, enabled: false)
+        let defaults = [cpu, processes, load, launcher]
+        XCTAssertEqual(
+            PopupSectionLayout.normalize(saved: [processes, unknown, disabledCPU, cpu, launcher], defaults: defaults),
+            [processes, disabledCPU, load, launcher]
+        )
+        XCTAssertEqual(
+            PopupSectionLayout.normalize(saved: [launcher, cpu], defaults: defaults),
+            [launcher, cpu, processes, load]
+        )
+    }
+
+    func testPopupSectionLayoutEnsuresAtLeastOneEnabledSection() {
+        let cpu = PopupSectionItem(key: "cpu-cpu", enabled: true)
+        let disabledCPU = PopupSectionItem(key: cpu.key, enabled: false)
+        let load = PopupSectionItem(key: "cpu-load", enabled: false)
+        let disabled = [load, disabledCPU]
+        XCTAssertEqual(PopupSectionLayout.normalize(saved: disabled, defaults: [cpu, load]), [load, cpu])
+        XCTAssertEqual(
+            PopupSectionLayout.normalize(saved: [load], defaults: [load]),
+            [PopupSectionItem(key: load.key, enabled: true)]
+        )
+        XCTAssertEqual(PopupSectionLayout.toggling([load, cpu], key: cpu.key, enabled: false), [load, cpu])
+        let both = PopupSectionLayout.toggling([load, cpu], key: load.key, enabled: true)
+        XCTAssertEqual(PopupSectionLayout.toggling(both, key: cpu.key, enabled: false), [
+            PopupSectionItem(key: load.key, enabled: true), disabledCPU
+        ])
+    }
+
+    func testPopupSectionLayoutMovingReordersAndGuardsBounds() {
+        let items = ["cpu-cpu", "cpu-gpu", "cpu-launcher"].map { PopupSectionItem(key: $0, enabled: true) }
+        XCTAssertEqual(PopupSectionLayout.moving(items, from: 0, to: 2), [items[1], items[2], items[0]])
+        XCTAssertEqual(PopupSectionLayout.moving(items, from: 2, to: 0), [items[2], items[0], items[1]])
+        XCTAssertEqual(PopupSectionLayout.moving(items, from: -1, to: 0), items)
+        XCTAssertEqual(PopupSectionLayout.moving(items, from: 0, to: 3), items)
+    }
+
+    func testPopupSectionLayoutLegacyOverridesOnlyApplyWhenUnset() {
+        let cpu = PopupSectionItem(key: "cpu-cpu", enabled: true)
+        let load = PopupSectionItem(key: "cpu-load", enabled: false)
+        let uptime = PopupSectionItem(key: "cpu-uptime", enabled: false)
+        let defaults = [cpu, load, uptime]
+        let overrides = [load.key: true, uptime.key: true]
+        XCTAssertEqual(
+            PopupSectionLayout.normalize(saved: nil, defaults: defaults, legacyOverrides: overrides),
+            defaults.map { PopupSectionItem(key: $0.key, enabled: true) }
+        )
+        XCTAssertEqual(PopupSectionLayout.normalize(saved: defaults, defaults: defaults, legacyOverrides: overrides), defaults)
+        XCTAssertEqual(PopupSectionLayout.normalize(saved: [], defaults: defaults, legacyOverrides: overrides), defaults)
+    }
+
+    func testGPUMemoryLimitFallbackPriority() {
+        XCTAssertEqual(GPUMemoryLimit.bytes(wiredLimitMB: 2, recommendedMaxWorkingSetSize: 10, physicalMemoryBytes: 20), 2_097_152)
+        XCTAssertEqual(GPUMemoryLimit.bytes(wiredLimitMB: 0, recommendedMaxWorkingSetSize: 10, physicalMemoryBytes: 20), 10)
+        XCTAssertEqual(GPUMemoryLimit.bytes(wiredLimitMB: -1, recommendedMaxWorkingSetSize: 0, physicalMemoryBytes: 20), 20)
+        XCTAssertEqual(GPUMemoryLimit.bytes(wiredLimitMB: 0, recommendedMaxWorkingSetSize: nil, physicalMemoryBytes: 20), 20)
+        XCTAssertEqual(GPUMemoryLimit.bytes(wiredLimitMB: 0, recommendedMaxWorkingSetSize: nil, physicalMemoryBytes: -1), 0)
+    }
+
+    func testCPUProcessUsageNormalization() {
+        XCTAssertEqual(CPUProcessNormalization.usage(200, coreCount: 8, normalize: true), 25)
+        XCTAssertEqual(CPUProcessNormalization.usage(850, coreCount: 8, normalize: true), 100)
+        XCTAssertEqual(CPUProcessNormalization.usage(-10, coreCount: 8, normalize: true), 0)
+        XCTAssertEqual(CPUProcessNormalization.usage(80, coreCount: 0, normalize: true), 80)
+        XCTAssertEqual(CPUProcessNormalization.usage(200, coreCount: 8, normalize: false), 200)
+        XCTAssertEqual(CPUProcessNormalization.usage(-10, coreCount: 8, normalize: false), 0)
+        XCTAssertEqual(CPUProcessNormalization.usage(.nan, coreCount: 8, normalize: true), 0)
+        XCTAssertEqual(CPUProcessNormalization.usage(.infinity, coreCount: 8, normalize: false), 0)
+        XCTAssertEqual(CPUProcessNormalization.usage(-.infinity, coreCount: 8, normalize: true), 0)
+    }
+
+    func testSummaryPaletteHexKeys() {
+        XCTAssertEqual(SColor.summaryBlue.key, "custom:#007AFFFF")
+        XCTAssertEqual(SColor.summaryPink.key, "custom:#F8509EFF")
+        XCTAssertEqual(SColor.summaryCyan.key, "custom:#00E5FFFF")
+        XCTAssertEqual(SColor.summaryRed.key, "custom:#FF3B30FF")
+        XCTAssertEqual(SColor.summaryPurple.key, "custom:#6C4DF6FF")
+        XCTAssertEqual(SColor.summaryGray.key, "custom:#636366FF")
+    }
+
+    func testGPUFrequencyTableDecodesHzAndKeepsIdleAndRepeatedStates() {
+        var data = Data()
+        for word: UInt32 in [0, 100, 338_000_000, 600, 1_184_000_000, 800, 1_184_000_000, 900] {
+            var littleEndian = word.littleEndian
+            withUnsafeBytes(of: &littleEndian) { data.append(contentsOf: $0) }
+        }
+        XCTAssertEqual(SystemKit.decodeGPUFrequencies(data), [0, 338, 1184, 1184])
+        XCTAssertTrue(SystemKit.decodeGPUFrequencies(data.dropLast()).isEmpty)
+        XCTAssertTrue(SystemKit.decodeGPUFrequencies(Data(repeating: 0, count: 8)).isEmpty)
+    }
+
+    func testGPUProcessSamplingAggregatesClientsAndRebaselinesAfterPause() {
+        var usage = GPUProcessSampling.Usage()
+        func client(_ time: UInt64, queues: Int = 1) -> GPUProcessSampling.Client {
+            GPUProcessSampling.Client(pid: 42, name: "Renderer", gpuTime: time, queues: queues)
+        }
+
+        XCTAssertNil(usage.sample([1: client(10), 2: client(20), 3: client(80)], at: 1_000_000_000, interval: 1))
+        let result = usage.sample([1: client(100_000_010), 2: client(50_000_020), 3: client(5)],
+                                  at: 2_000_000_000, interval: 1)
+        XCTAssertEqual(result?.count, 1)
+        XCTAssertEqual(result?.first?.pid, 42)
+        XCTAssertEqual(result?.first?.usage ?? -1, 15, accuracy: 0.001)
+        XCTAssertNil(usage.sample([1: client(200_000_010)], at: 8_000_000_000, interval: 1))
+    }
+
     func testStackedHistoryKeepsSeriesPairedAcrossGapsAndResize() {
         let history = LineChartData(capacity: 5)
         let start = Date(timeIntervalSince1970: 100)

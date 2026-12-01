@@ -357,6 +357,7 @@ public class LineChartView: ChartView {
     private var minMax: Bool = false
     private var color: NSColor
     private var stackedColors: (lower: NSColor, upper: NSColor)?
+    private let drawStackedOutline: Bool
     private var suffix: String
     private var toolTipFunc: ((DoubleValue) -> String)?
     private var isTooltipEnabled: Bool = true
@@ -386,12 +387,14 @@ public class LineChartView: ChartView {
         zeroValue: Double = 0.01,
         animation: Bool = true,
         history: LineChartData? = nil,
-        stackedColors: (lower: NSColor, upper: NSColor)? = nil
+        stackedColors: (lower: NSColor, upper: NSColor)? = nil,
+        drawStackedOutline: Bool = true
     ) {
         self.history = history ?? LineChartData(capacity: num)
         self.suffix = suffix
         self.color = color
         self.stackedColors = stackedColors
+        self.drawStackedOutline = drawStackedOutline
         self.scale = scale
         self.fixedScale = fixedScale
         self.zeroValue = zeroValue
@@ -528,7 +531,7 @@ public class LineChartView: ChartView {
                 )
                 let totalHeight = min(max(flipY ? height - y : y, 0), height)
                 let lowerHeight = min(max(scaledLower, 0), totalHeight)
-                let barWidth = max(offset, xRatio * 0.8)
+                let barWidth = self.drawStackedOutline ? max(offset, xRatio * 0.8) : max(1.5, xRatio * 0.72)
                 let barX = max(yLegendWidth, point.x - barWidth / 2)
                 let width = min(point.x + barWidth / 2, yLegendWidth + chartWidth) - barX
                 let lowerY = flipY ? zero - lowerHeight : zero
@@ -550,7 +553,7 @@ public class LineChartView: ChartView {
         }
         
         var path = NSBezierPath()
-        for linePoints in lines {
+        for linePoints in lines where stackedColors == nil || self.drawStackedOutline {
             if linePoints.count == 1 {
                 path = NSBezierPath(ovalIn: CGRect(x: linePoints[0].x-offset, y: linePoints[0].y-offset, width: 1, height: 1))
                 lineColor.set()
@@ -1053,6 +1056,12 @@ public class PieChartView: ChartView {
     private var drawValue: Bool
     private var lineCap: CGLineCap
     private let lineWidth: CGFloat
+    private let outerBorderColor: NSColor?
+    private let outerBorderWidth: CGFloat
+    private let outerBorderGap: CGFloat
+    private let trackColor: NSColor?
+    private var centerPrimaryText: String?
+    private var centerSecondaryText: String?
     private var segments: [ColorValue]
     
     private var nonActiveSegmentColor: NSColor = NSColor.lightGray
@@ -1068,13 +1077,21 @@ public class PieChartView: ChartView {
         drawValue: Bool = false,
         animation: Bool = true,
         lineCap: CGLineCap = .round,
-        lineWidth: CGFloat = 7
+        lineWidth: CGFloat = 7,
+        outerBorderColor: NSColor? = nil,
+        outerBorderWidth: CGFloat = 0,
+        outerBorderGap: CGFloat = 0,
+        trackColor: NSColor? = nil
     ) {
         self.filled = filled
         self.drawValue = drawValue
         self.segments = segments
         self.lineCap = lineCap
         self.lineWidth = lineWidth
+        self.outerBorderColor = outerBorderColor
+        self.outerBorderWidth = outerBorderWidth
+        self.outerBorderGap = outerBorderGap
+        self.trackColor = trackColor
         
         super.init(frame: frame, queueLabel: "eu.exelban.Stats.Charts.Pie")
         self.animationEnabled = animation
@@ -1095,6 +1112,8 @@ public class PieChartView: ChartView {
         var segments: [ColorValue] = []
         var color: NSColor = NSColor.systemBlue
         var lineCap: CGLineCap = .butt
+        var primary: String?
+        var secondary: String?
         self.read {
             filled = self.filled
             drawValue = self.drawValue
@@ -1104,9 +1123,15 @@ public class PieChartView: ChartView {
             segments = self.segments
             color = self.color
             lineCap = self.lineCap
+            primary = self.centerPrimaryText
+            secondary = self.centerSecondaryText
         }
         
-        let maxWidth = min(self.frame.width, self.frame.height) / 2
+        let borderInset = (self.outerBorderColor != nil && self.outerBorderWidth > 0)
+            ? (self.outerBorderWidth + max(0, self.outerBorderGap))
+            : 0
+        let contentDiameter = max(0, min(self.frame.width, self.frame.height) - borderInset * 2)
+        let maxWidth = contentDiameter / 2
         let arcWidth = filled ? maxWidth : min(max(self.lineWidth, 0), maxWidth)
         let fullCircle: CGFloat = 2 * CGFloat.pi
         if segments.isEmpty {
@@ -1114,12 +1139,12 @@ public class PieChartView: ChartView {
         }
         
         let totalAmount = segments.reduce(0) { $0 + $1.value }
-        if totalAmount < 1 {
+        if self.trackColor == nil && totalAmount < 1 {
             segments.append(ColorValue(Double(1-totalAmount), color: nonActiveSegmentColor.withAlphaComponent(0.5)))
         }
         
         let centerPoint = CGPoint(x: self.frame.width/2, y: self.frame.height/2)
-        let radius = (min(self.frame.width, self.frame.height) - arcWidth) / 2
+        let radius = (contentDiameter - arcWidth) / 2
         
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.setShouldAntialias(true)
@@ -1129,19 +1154,60 @@ public class PieChartView: ChartView {
         
         let startAngle: CGFloat = CGFloat.pi/2
         var previousAngle = startAngle
-        
-        for segment in segments.reversed() {
-            let currentAngle: CGFloat = previousAngle + (CGFloat(segment.value) * fullCircle)
-            
-            if let color = segment.color {
-                context.setStrokeColor(color.cgColor)
-            }
-            context.addArc(center: centerPoint, radius: radius, startAngle: previousAngle, endAngle: currentAngle, clockwise: false)
+
+        if let track = self.trackColor, track.alphaComponent > 0 {
+            context.setStrokeColor(track.cgColor)
+            context.addArc(center: centerPoint, radius: radius, startAngle: 0, endAngle: fullCircle, clockwise: false)
             context.strokePath()
-            
-            previousAngle = currentAngle
         }
         
+        let clockwise = self.trackColor != nil
+        let orderedSegments = clockwise ? segments : Array(segments.reversed())
+        for segment in orderedSegments where segment.value.isFinite && segment.value > 0 {
+            let fraction = min(segment.value, 1)
+            let currentAngle = previousAngle + CGFloat(fraction) * fullCircle * (clockwise ? -1 : 1)
+            context.setStrokeColor((segment.color ?? color).cgColor)
+            if fraction == 1 {
+                context.strokeEllipse(in: CGRect(x: centerPoint.x - radius, y: centerPoint.y - radius, width: radius * 2, height: radius * 2))
+            } else {
+                context.addArc(center: centerPoint, radius: radius, startAngle: previousAngle, endAngle: currentAngle, clockwise: clockwise)
+                context.strokePath()
+            }
+            previousAngle = currentAngle
+        }
+
+        if let border = self.outerBorderColor, self.outerBorderWidth > 0 {
+            let diameter = min(self.bounds.width, self.bounds.height)
+            let borderRect = CGRect(
+                x: centerPoint.x - diameter / 2,
+                y: centerPoint.y - diameter / 2,
+                width: diameter,
+                height: diameter
+            ).insetBy(dx: self.outerBorderWidth / 2, dy: self.outerBorderWidth / 2)
+            context.setStrokeColor(border.cgColor)
+            context.setLineWidth(self.outerBorderWidth)
+            context.strokeEllipse(in: borderRect)
+        }
+
+        if let primary {
+            let diameter = min(self.bounds.width, self.bounds.height)
+            let main = NSAttributedString(string: primary, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: diameter >= 90 ? 25 : 13, weight: .medium),
+                .foregroundColor: NSColor.labelColor
+            ])
+            let caption = NSAttributedString(string: secondary ?? "", attributes: [
+                .font: NSFont.systemFont(ofSize: diameter >= 90 ? 11 : 9, weight: .medium),
+                .foregroundColor: NSColor.secondaryLabelColor
+            ])
+            let mainSize = main.size()
+            let captionSize = caption.size()
+            let height = mainSize.height + captionSize.height
+            let baseline = centerPoint.y - height / 2
+            main.draw(at: CGPoint(x: centerPoint.x - mainSize.width / 2, y: baseline + captionSize.height))
+            caption.draw(at: CGPoint(x: centerPoint.x - captionSize.width / 2, y: baseline))
+            return
+        }
+
         if let text = text {
             let style = NSMutableParagraphStyle()
             style.alignment = .center
@@ -1187,6 +1253,20 @@ public class PieChartView: ChartView {
         self.fadeOrDisplay()
     }
     
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        self.needsDisplay = true
+    }
+
+    public func setCenterText(_ primary: String, subtitle: String) {
+        self.write {
+            self.centerPrimaryText = primary
+            self.centerSecondaryText = subtitle
+        }
+        self.setAccessibilityValue(primary)
+        self.displayIfVisible()
+    }
+
     public func setText(_ value: String?) {
         self.write { self.text = value }
         self.displayIfVisible()

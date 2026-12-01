@@ -10,6 +10,7 @@
 //
 
 import Cocoa
+import Metal
 import Kit
 
 internal class LoadReader: Reader<CPU_Load> {
@@ -184,7 +185,7 @@ public class ProcessReader: Reader<[TopProcess]> {
     private let title: String = "CPU"
     
     private var numberOfProcesses: Int {
-        get { Store.shared.int(key: "\(self.title)_processes", defaultValue: 8) }
+        get { Store.shared.int(key: "\(self.title)_processes", defaultValue: 5) }
     }
     
     public override func setup() {
@@ -226,6 +227,8 @@ public class ProcessReader: Reader<[TopProcess]> {
         _ = String(data: errorData, encoding: .utf8)
         guard let output, !output.isEmpty else { return }
         
+        let normalize = Store.shared.bool(key: "CPU_normalizeProcessUsage", defaultValue: true)
+        let coreCount = ProcessInfo.processInfo.activeProcessorCount
         var index = 0
         var processes: [TopProcess] = []
         output.enumerateLines { (line, stop) in
@@ -245,7 +248,8 @@ public class ProcessReader: Reader<[TopProcess]> {
                     name = "Docker"
                 }
                 
-                processes.append(TopProcess(pid: pid, name: name, usage: usage))
+                let displayedUsage = CPUProcessNormalization.usage(usage, coreCount: coreCount, normalize: normalize)
+                processes.append(TopProcess(pid: pid, name: name, usage: displayedUsage))
             }
             
             if index == self.numberOfProcesses { stop = true }
@@ -587,14 +591,17 @@ public class LimitReader: Reader<CPU_Limit> {
 }
 
 public class AverageLoadReader: Reader<CPU_AverageLoad> {
-    private var load: CPU_AverageLoad = CPU_AverageLoad()
+    private let readLock = NSLock()
     
     public override func setup() {
-        self.popup = false
+        self.popup = true
+        self.preview = true
         self.setInterval(15)
     }
     
     public override func read() {
+        guard self.readLock.try() else { return }
+        defer { self.readLock.unlock() }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/uptime")
         
@@ -628,10 +635,238 @@ public class AverageLoadReader: Reader<CPU_AverageLoad> {
         }
         guard list.count == 3 else { return }
         
-        self.load.load1 = list[0]
-        self.load.load5 = list[1]
-        self.load.load15 = list[2]
-        
-        self.callback(self.load)
+        self.callback(CPU_AverageLoad(load1: list[0], load5: list[1], load15: list[2]))
     }
 }
+
+struct CPU_GPUInfo: Codable {
+    var utilization: Double?
+    var memoryUsage: Double?
+    var temperature: Double?
+    var frequencyGHz: Double?
+    var frequencyFraction: Double?
+    var fps: Double?
+}
+
+final class GPUStatsReader: Reader<CPU_GPUInfo> {
+    private typealias Sample = (data: CFDictionary, timestamp: TimeInterval)
+    private let sampleLock = NSLock()
+    private var previous: Sample?
+    private var report: (subscription: IOReportSubscriptionRef, channels: CFMutableDictionary)?
+    private lazy var memoryLimit: Double = {
+        GPUMemoryLimit.bytes(
+            wiredLimitMB: sysctlByName("iogpu.wired_limit_mb"),
+            recommendedMaxWorkingSetSize: MTLCreateSystemDefaultDevice()?.recommendedMaxWorkingSetSize,
+            physicalMemoryBytes: sysctlByName("hw.memsize")
+        )
+    }()
+
+    override func setup() {
+        self.setInterval(1)
+    }
+
+    override func start() {
+        let wasActive = self.active
+        super.start()
+        if !wasActive && self.active {
+            debug("Popup GPU sampling started", log: self.log)
+        }
+    }
+
+    override func pause() {
+        let wasActive = self.active
+        super.pause()
+        self.resetSamples()
+        if wasActive {
+            debug("Popup GPU sampling paused", log: self.log)
+        }
+    }
+
+    override func stop() {
+        super.stop()
+        self.resetSamples()
+    }
+
+    private func resetSamples() {
+        self.sampleLock.withLock { self.previous = nil }
+    }
+
+    override func read() {
+        self.sampleLock.withLock {
+            guard self.active else { return }
+            var value = CPU_GPUInfo()
+            let statistics = fetchIOService(kIOAcceleratorClassName)?
+                .compactMap { $0["PerformanceStatistics"] as? [String: NSNumber] }.first
+            if let utilization = statistics?["Device Utilization %"]?.doubleValue {
+                value.utilization = Self.fraction(utilization / 100)
+            }
+            if let memory = statistics?["In use system memory"] ?? statistics?["Alloc system memory"], self.memoryLimit > 0 {
+                value.memoryUsage = Self.fraction(memory.doubleValue / self.memoryLimit)
+            }
+
+            value.temperature = Self.gpuTemperature()
+            #if arch(arm64)
+            self.readReport(into: &value)
+            #endif
+            if self.active { self.callback(value) }
+        }
+    }
+
+    private static func fraction(_ value: Double) -> Double? {
+        guard value.isFinite, value >= 0 else { return nil }
+        return min(value, 1)
+    }
+
+    private static func gpuTemperature() -> Double? {
+        let platform = SystemKit.shared.device.platform
+        let keys: [String]
+        switch platform {
+        case .m4, .m4Pro, .m4Max:
+            let base = ["Tg0K", "Tg0L", "Tg0d", "Tg0e", "Tg0j", "Tg0k"]
+            keys = (platform == .m4 ? ["Tg0G", "Tg0H"] : ["Tg1U", "Tg1k"]) + base
+        case .m1, .m1Pro, .m1Max, .m1Ultra: keys = ["Tg05", "Tg0D", "Tg0L", "Tg0T"]
+        case .m2, .m2Pro, .m2Max, .m2Ultra: keys = ["Tg0f", "Tg0j"]
+        case .m3, .m3Pro, .m3Max, .m3Ultra: keys = ["Tf14", "Tf18", "Tf19", "Tf1A", "Tf24", "Tf28", "Tf29", "Tf2A"]
+        case .m5, .m5Pro, .m5Max, .m5Ultra: keys = ["Tg0U", "Tg0X", "Tg0d", "Tg0g", "Tg0j", "Tg1Y", "Tg1c", "Tg1g"]
+        case .m6, .m6Pro, .m6Max: keys = ["Tg1e", "Tg0d", "Tg0c", "Tg0b", "Tg1c", "Tg1d", "Tg07", "Tg1f", "Tg09", "Tg0a", "Tg1g", "Tg1h"]
+        case .a18Pro: keys = ["Tg05", "Tg0D", "Tg0L", "Tg0e"]
+        case .intel: keys = ["TG0D", "TCGC", "TGDD", "TG0H", "TG0P"]
+        default: keys = []
+        }
+        let values = keys.compactMap { SMC.shared.getValue($0) }.filter { (1...120).contains($0) }
+        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+    }
+
+    #if arch(arm64)
+    private static let displayGroups = ["DCP", "DCP0", "DCPEXT0", "DCPEXT1", "DCPEXT2", "DCPEXT3"]
+
+    private func readReport(into value: inout CPU_GPUInfo) {
+        if self.report == nil { self.report = Self.makeReport() }
+        guard let report = self.report,
+              let sample = IOReportCreateSamples(report.subscription, report.channels, nil)?.takeRetainedValue() else { return }
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        let previous = self.previous
+        self.previous = (sample, timestamp)
+        guard let previous else { return }
+        let elapsed = timestamp - previous.timestamp
+        guard elapsed > 0, elapsed <= 3,
+              let delta = IOReportCreateSamplesDelta(previous.data, sample, nil)?.takeRetainedValue() else { return }
+
+        let frequencies = SystemKit.shared.device.info.cpu?.gpuFrequencies ?? []
+        let maxFrequency = Double(frequencies.max() ?? 0)
+        var fastestDisplay: Double?
+        for channel in Self.reportChannels(delta) {
+            let name = IOReportChannelGetChannelName(channel)?.takeUnretainedValue() as String?
+            let group = IOReportChannelGetGroup(channel)?.takeUnretainedValue() as String?
+            if group == "GPU Stats", name == "GPUPH", maxFrequency > 0 {
+                let states = (0..<IOReportStateGetCount(channel)).compactMap { index -> (String, Int64)? in
+                    guard let name = IOReportStateGetNameForIndex(channel, index)?.takeUnretainedValue() else { return nil }
+                    return (name as String, IOReportStateGetResidency(channel, index))
+                }
+                if let mhz = Self.weightedMHz(states: states, frequencies: frequencies) {
+                    value.frequencyGHz = mhz / 1_000
+                    value.frequencyFraction = Self.fraction(mhz / maxFrequency)
+                }
+            } else if let group, Self.displayGroups.contains(group), name?.lowercased() == "swap" {
+                let swaps = IOReportSimpleGetIntegerValue(channel, 0)
+                if swaps >= 0 {
+                    fastestDisplay = max(fastestDisplay ?? 0, Double(swaps) / elapsed)
+                }
+            }
+        }
+        value.fps = fastestDisplay
+    }
+
+    static func weightedMHz(states: [(String, Int64)], frequencies: [Int32]) -> Double? {
+        let active = frequencies.drop(while: { $0 == 0 })
+        var integral = 0.0
+        var duration = 0.0
+        for (state, residency) in states where residency > 0 {
+            let frequency: Int32
+            if ["OFF", "IDLE", "DOWN"].contains(state) {
+                frequency = 0
+            } else if state.first == "P", let index = Int(state.dropFirst()), index > 0, index <= active.count {
+                frequency = active[active.startIndex + index - 1]
+            } else {
+                continue
+            }
+            integral += Double(frequency) * Double(residency)
+            duration += Double(residency)
+        }
+        return duration > 0 ? integral / duration : nil
+    }
+
+    private static func reportChannels(_ report: CFDictionary) -> [CFDictionary] {
+        guard let channels = (report as NSDictionary)["IOReportChannels"] as? [NSDictionary] else { return [] }
+        return channels.map { $0 as CFDictionary }
+    }
+
+    private static func makeReport() -> (IOReportSubscriptionRef, CFMutableDictionary)? {
+        let groups = [("GPU Stats", "GPU Performance States" as String?)] + Self.displayGroups.map { ($0, nil) }
+        let channels = groups.flatMap { group, subgroup -> [CFDictionary] in
+            guard let report = IOReportCopyChannelsInGroup(group as CFString, subgroup as CFString?, 0, 0, 0)?.takeRetainedValue() else { return [] }
+            return Self.reportChannels(report).filter { channel in
+                let name = IOReportChannelGetChannelName(channel)?.takeUnretainedValue() as String?
+                return group == "GPU Stats" ? name == "GPUPH" : name?.lowercased() == "swap"
+            }
+        }
+        guard !channels.isEmpty else { return nil }
+        let source = ["IOReportChannels": channels] as NSDictionary
+        guard let request = CFDictionaryCreateMutableCopy(nil, 0, source as CFDictionary) else { return nil }
+        var subscribed: Unmanaged<CFMutableDictionary>?
+        guard let subscription = IOReportCreateSubscription(nil, request, &subscribed, 0, nil) else { return nil }
+        return (subscription, subscribed?.takeRetainedValue() ?? request)
+    }
+    #endif
+}
+
+#if arch(arm64)
+final class GPUProcessReader: Reader<[TopProcess]> {
+    private let sampleLock = NSLock()
+    private var usage = GPUProcessSampling.Usage()
+
+    override func setup() {
+        self.setInterval(1)
+    }
+
+    override func start() {
+        let wasActive = self.active
+        super.start()
+        if !wasActive && self.active {
+            debug("Popup GPU sampling started", log: self.log)
+        }
+    }
+
+    override func pause() {
+        let wasActive = self.active
+        super.pause()
+        self.resetSamples()
+        if wasActive {
+            debug("Popup GPU sampling paused", log: self.log)
+        }
+    }
+
+    override func stop() {
+        super.stop()
+        self.resetSamples()
+    }
+
+    private func resetSamples() {
+        self.sampleLock.withLock { self.usage = GPUProcessSampling.Usage() }
+    }
+
+    override func read() {
+        self.sampleLock.withLock {
+            guard self.active else { return }
+            let limit = max(Store.shared.int(key: "CPU_gpuProcesses", defaultValue: 3), 0)
+            guard limit > 0, let clients = GPUProcessSampling.readClients() else {
+                self.callback([])
+                return
+            }
+            guard let processes = self.usage.sample(clients, at: DispatchTime.now().uptimeNanoseconds, interval: self.interval ?? 1) else { return }
+            let active = processes.lazy.filter { $0.usage > 0 }.prefix(limit).map(GPUProcessSampling.resolvedName)
+            if self.active { self.callback(Array(active)) }
+        }
+    }
+}
+#endif

@@ -32,7 +32,7 @@ class SettingsWindow: NSWindow, NSWindowDelegate, NSToolbarDelegate {
     private var toggleButton: NSControl? = nil
     private var activeModuleName: String? = nil
     private var visibleModuleName: String? = nil
-    private var settingsPreviewButton: NSView? = nil
+    private var settingsPreviewButton: SettingsPreviewButton? = nil
     
     init() {
         super.init(
@@ -160,8 +160,10 @@ class SettingsWindow: NSWindow, NSWindowDelegate, NSToolbarDelegate {
         switch itemIdentifier {
         case .previewButton:
             let button = SettingsPreviewButton { [weak self] in
-                guard let moduleName = self?.activeModuleName else { return }
+                guard let self, let moduleName = self.activeModuleName else { return }
                 NotificationCenter.default.post(name: .togglePreview, object: nil, userInfo: ["module": moduleName])
+                let module = modules.first(where: { $0.config.name == moduleName })
+                self.settingsPreviewButton?.setState(module?.ensureSettingsWindow()?.isShowingSettings ?? false)
             }
             self.settingsPreviewButton = button
             
@@ -196,7 +198,7 @@ class SettingsWindow: NSWindow, NSWindowDelegate, NSToolbarDelegate {
         return [.flexibleSpace, .previewButton, .toggleButton]
     }
     
-    internal func open(module: String? = nil) {
+    internal func open(module: String? = nil, tab: String? = nil) {
         if !self.isVisible {
             self.setIsVisible(true)
         }
@@ -206,6 +208,12 @@ class SettingsWindow: NSWindow, NSWindowDelegate, NSToolbarDelegate {
         if var name = module {
             if name == "Combined modules" { name = "Dashboard" }
             self.sidebarView.openMenu(name)
+            if let tab, let selection = SettingsTab(rawValue: tab),
+               let detectedModule = modules.first(where: { $0.config.name == name }),
+               let settings = detectedModule.ensureSettingsWindow() {
+                settings.showSettings(tab: selection)
+                self.settingsPreviewButton?.setState(settings.isShowingSettings)
+            }
         }
         self.updateReaderVisibility()
     }
@@ -216,6 +224,7 @@ class SettingsWindow: NSWindow, NSWindowDelegate, NSToolbarDelegate {
             if let detectedModule = modules.first(where: { $0.config.name == title }) {
                 if let v = detectedModule.ensureSettingsWindow() {
                     view = v
+                    self.settingsPreviewButton?.setState(v.isShowingSettings)
                 }
                 self.activeModuleName = detectedModule.config.name
                 toggleNSControlState(self.toggleButton, state: detectedModule.enabled ? .on : .off)
@@ -585,7 +594,6 @@ private class SettingsPreviewButton: NSStackView {
     private var previewIcon: NSImage { iconFromSymbol(name: "command", scale: .large) }
     
     private var button: NSButton? = nil
-    private var isSettingsEnabled: Bool = false
     
     fileprivate init(callback: @escaping () -> Void) {
         self.callback = callback
@@ -622,18 +630,12 @@ private class SettingsPreviewButton: NSStackView {
         fatalError("init(coder:) has not been implemented")
     }
     
+    func setState(_ isSettings: Bool) {
+        self.button?.image = isSettings ? self.previewIcon : self.settingsIcon
+        self.button?.toolTip = localizedString(isSettings ? "Close module settings" : "Open module settings")
+    }
+
     @objc private func action() {
-        guard let button = self.button else { return }
         self.callback()
-        
-        self.isSettingsEnabled = !self.isSettingsEnabled
-        
-        if self.isSettingsEnabled {
-            button.image = self.previewIcon
-            button.toolTip = localizedString("Close module settings")
-        } else {
-            button.image = self.settingsIcon
-            button.toolTip = localizedString("Open module settings")
-        }
     }
 }

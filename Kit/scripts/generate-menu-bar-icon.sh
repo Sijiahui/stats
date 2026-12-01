@@ -6,8 +6,8 @@ ICON_COPY="${DERIVED_FILE_DIR}/MenuBarIcon.icon"
 ICON_RESOURCES="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
 
 if [[ ! -x "$ICON_TOOL" ]]; then
-    echo "error: Icon Composer is required to generate the menu bar icon."
-    exit 1
+    echo "warning: Icon Composer is unavailable. Stats will use the system fallback icon."
+    exit 0
 fi
 
 # Icon Composer rewrites documents during export, so use a build copy.

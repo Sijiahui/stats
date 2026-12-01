@@ -18,7 +18,7 @@ internal class Settings: NSStackView, Settings_v {
     private var splitValueState: Bool = false
     private var updateIntervalValue: Int = 1
     private var updateTopIntervalValue: Int = 1
-    private var numberOfProcesses: Int = 8
+    private var numberOfProcesses: Int = 5
     private var clustersGroupState: Bool = false
     
     private let title: String
@@ -61,6 +61,7 @@ internal class Settings: NSStackView, Settings_v {
     }
     
     public func load(widgets: [widget_t]) {
+        self.numberOfProcesses = Store.shared.int(key: "\(self.title)_processes", defaultValue: 5)
         self.subviews.forEach{ $0.removeFromSuperview() }
         
         self.addArrangedSubview(PreferencesSection([
@@ -146,6 +147,7 @@ internal class Settings: NSStackView, Settings_v {
             self.numberOfProcesses = value
             Store.shared.set(key: "\(self.title)_processes", value: value)
             self.callbackWhenUpdateNumberOfProcesses()
+            NotificationCenter.default.post(name: .moduleSettingsSync, object: self, userInfo: ["module": self.title])
         }
     }
     

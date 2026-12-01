@@ -189,6 +189,7 @@ public let ReaderUpdateIntervals: [KeyValue_t] = [
     KeyValue_t(key: "30", value: "30 sec"),
     KeyValue_t(key: "60", value: "60 sec")
 ]
+public let GPUNumbersOfProcesses: [Int] = [0, 1, 2, 3, 5, 8]
 public let NumbersOfProcesses: [Int] = [0, 3, 5, 8, 10, 15]
 
 public let NetworkReaders: [KeyValue_t] = [
@@ -223,7 +224,12 @@ public struct SColor: KeyValue_p, Equatable {
 }
 
 extension SColor: CaseIterable {
-    public static let summaryBlue = SColor.custom(NSColor(srgbRed: 17/255, green: 227/255, blue: 250/255, alpha: 1))
+    public static let summaryBlue = SColor.custom(NSColor(srgbRed: 0/255, green: 122/255, blue: 255/255, alpha: 1))      // #007AFF
+    public static let summaryPink = SColor.custom(NSColor(srgbRed: 248/255, green: 80/255, blue: 158/255, alpha: 1))     // #F8509E
+    public static let summaryCyan = SColor.custom(NSColor(srgbRed: 0/255, green: 229/255, blue: 255/255, alpha: 1))      // #00E5FF
+    public static let summaryRed = SColor.custom(NSColor(srgbRed: 255/255, green: 59/255, blue: 48/255, alpha: 1))       // #FF3B30
+    public static let summaryPurple = SColor.custom(NSColor(srgbRed: 108/255, green: 77/255, blue: 246/255, alpha: 1))   // #6C4DF6
+    public static let summaryGray = SColor.custom(NSColor(srgbRed: 99/255, green: 99/255, blue: 102/255, alpha: 1))      // #636366
 
     public static var utilization: SColor { SColor(key: "utilization", value: "Based on utilization", additional: NSColor.black) }
     public static var pressure: SColor { SColor(key: "pressure", value: "Based on pressure", additional: NSColor.black) }
@@ -305,6 +311,9 @@ public extension Notification.Name {
     static let togglePopup = Notification.Name("togglePopup")
     static let popupVisibilityChanged = Notification.Name("popupVisibilityChanged")
     static let toggleWidget = Notification.Name("toggleWidget")
+    static let popupSectionsChanged = Notification.Name("popupSectionsChanged")
+    static let moduleSettingsSync = Notification.Name("moduleSettingsSync")
+    static let pieChartSourceChanged = Notification.Name("pieChartSourceChanged")
     static let togglePreview = Notification.Name("togglePreview")
     static let openModuleSettings = Notification.Name("openModuleSettings")
     static let clickInSettings = Notification.Name("clickInSettings")

@@ -196,7 +196,7 @@ private class SetupView_welcome: NSStackView {
         title.toolTip = localizedString("Welcome to Stats")
         title.isSelectable = false
         
-        let icon: NSImageView = NSImageView(image: NSImage(named: NSImage.Name("Stats"))!)
+        let icon: NSImageView = NSImageView(image: statsAppIcon)
         icon.heightAnchor.constraint(equalToConstant: 120).isActive = true
         
         let message: NSTextField = TextView()
@@ -675,7 +675,9 @@ internal class SupportButtonView: NSButton {
         self.bezelStyle = .regularSquare
         self.translatesAutoresizingMaskIntoConstraints = false
         self.imageScaling = .scaleProportionallyDown
-        self.image = Bundle(for: type(of: self)).image(forResource: image)!
+        self.image = Bundle(for: type(of: self)).image(forResource: image)
+            ?? (image == "Stats" ? statsAppIcon : NSImage(systemSymbolName: "heart", accessibilityDescription: name))
+        self.setAccessibilityLabel(name)
         self.isBordered = false
         self.target = self
         self.focusRingType = .none

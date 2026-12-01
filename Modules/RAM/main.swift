@@ -47,12 +47,41 @@ public struct RAM_Usage: Codable, RemoteType {
         let string = "\(total),\(used),,\(swap)$"
         return string
     }
+
+    internal func pieChartSegments(
+        source: String,
+        summaryColor: NSColor,
+        appColor: NSColor,
+        wiredColor: NSColor,
+        compressedColor: NSColor
+    ) -> [ColorValue] {
+        switch source {
+        case "total":
+            return self.measuredUsage.map { [ColorValue($0, color: summaryColor)] } ?? []
+        case "split":
+            guard self.total > 0 else { return [] }
+            return [
+                ColorValue(max(0, self.app / self.total), color: appColor),
+                ColorValue(max(0, self.wired / self.total), color: wiredColor),
+                ColorValue(max(0, self.compressed / self.total), color: compressedColor)
+            ]
+        case "swap":
+            return self.swap.measuredUsage.map { [ColorValue($0, color: summaryColor)] } ?? []
+        default:
+            return (self.pressure.fraction ?? self.measuredUsage).map { [ColorValue($0, color: summaryColor)] } ?? []
+        }
+    }
 }
 
 public struct Swap: Codable {
     var total: Double
     var used: Double
     var free: Double
+
+    var measuredUsage: Double? {
+        guard self.total.isFinite, self.used.isFinite, self.total > 0 else { return nil }
+        return min(max(self.used / self.total, 0), 1)
+    }
 }
 
 public struct Pressure: Codable {
@@ -83,9 +112,8 @@ public class RAM: Module {
     private var splitValueState: Bool {
         return Store.shared.bool(key: "\(self.config.name)_splitValue", defaultValue: false)
     }
-    private var appColor: NSColor { self.appColor(defaultColor: .secondBlue) }
-
-    private func appColor(defaultColor color: SColor) -> NSColor {
+    private var appColor: NSColor {
+        let color = SColor.summaryCyan
         let key = Store.shared.string(key: "\(self.config.name)_appColor", defaultValue: color.key)
         if let c = SColor.fromString(key).additional as? NSColor {
             return c
@@ -93,7 +121,7 @@ public class RAM: Module {
         return color.additional as! NSColor
     }
     private var wiredColor: NSColor {
-        let color = SColor.secondOrange
+        let color = SColor.summaryRed
         let key = Store.shared.string(key: "\(self.config.name)_wiredColor", defaultValue: color.key)
         if let c = SColor.fromString(key).additional as? NSColor {
             return c
@@ -101,7 +129,7 @@ public class RAM: Module {
         return color.additional as! NSColor
     }
     private var compressedColor: NSColor {
-        let color = SColor.pink
+        let color = SColor.summaryPurple
         let key = Store.shared.string(key: "\(self.config.name)_compressedColor", defaultValue: color.key)
         if let c = SColor.fromString(key).additional as? NSColor {
             return c
@@ -156,16 +184,39 @@ public class RAM: Module {
         }
         
         self.settingsView.callbackWhenUpdateNumberOfProcesses = { [weak self] in
-            self?.popupView.numberOfProcessesUpdated()
-            self?.previewView.numberOfProcessesUpdated()
-            DispatchQueue.global(qos: .background).async {
-                self?.processReader?.read()
+            self?.updateProcessSettings()
+        }
+        self.popupView.onSectionsChanged = { [weak self] in self?.refreshReaderVisibility() }
+        self.popupView.onProcessSettingsChanged = { [weak self] in self?.updateProcessSettings() }
+
+        self.setReaders([self.usageReader, self.processReader])
+
+        NotificationCenter.default.addObserver(forName: .pieChartSourceChanged, object: nil, queue: .main) { [weak self] notification in
+            guard (notification.userInfo?["module"] as? String) == "RAM" else { return }
+            DispatchQueue.global(qos: .background).async { [weak self] in
+                self?.usageReader?.read()
             }
         }
-        
-        self.setReaders([self.usageReader, self.processReader])
     }
     
+    override public func isReaderNeededForPopup(_ reader: Reader_p) -> Bool {
+        guard reader is ProcessReader else { return true }
+        return self.popupView.isSectionEnabled(.processes) && Store.shared.int(key: "RAM_processes", defaultValue: 8) > 0
+    }
+
+    private func updateProcessSettings() {
+        self.refreshReaderVisibility()
+        self.popupView.numberOfProcessesUpdated()
+        self.previewView.numberOfProcessesUpdated()
+        if Store.shared.int(key: "RAM_processes", defaultValue: 8) > 0 {
+            DispatchQueue.global(qos: .background).async { [weak self] in
+                self?.processReader?.read()
+            }
+        } else {
+            self.popupView.processCallback([])
+        }
+    }
+
     private func loadCallback(_ raw: RAM_Usage?) {
         guard let value = raw, self.enabled else { return }
         
@@ -197,8 +248,14 @@ public class RAM: Module {
                     widget.setPressure(value.pressure.value)
                 }
             case let widget as PieChart:
-                let segment = value.measuredUsage.map { ColorValue($0, color: self.appColor(defaultColor: .summaryBlue)) }
-                widget.setValue(segment.map { [$0] } ?? [])
+                let pieColor = (SColor.summaryBlue.additional as? NSColor) ?? .systemBlue
+                widget.setValue(value.pieChartSegments(
+                    source: widget.sourceState,
+                    summaryColor: pieColor,
+                    appColor: self.appColor,
+                    wiredColor: self.wiredColor,
+                    compressedColor: self.compressedColor
+                ))
             case let widget as MemoryWidget:
                 let free = Units(bytes: Int64(value.free)).getReadableMemory(style: .memory)
                 let used = Units(bytes: Int64(value.used)).getReadableMemory(style: .memory)

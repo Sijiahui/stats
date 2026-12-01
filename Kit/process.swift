@@ -27,14 +27,17 @@ public class ProcessesView: NSStackView {
     private let values: [ProcessHeader]
     private let showPID: Bool
     private let showChart: Bool
+    private let iconSize: CGFloat?
     private var list: [ProcessView] = []
     private var header: ProcessView? = nil
     private var windowObserver: NSObjectProtocol? = nil
     
-    public init(frame: NSRect = .zero, values: [ProcessHeader], n: Int = 0, showPID: Bool = false, showChart: Bool = false) {
+    public init(frame: NSRect = .zero, values: [ProcessHeader], n: Int = 0, showPID: Bool = false, showChart: Bool = false,
+                showHeader: Bool = true, iconSize: CGFloat? = nil) {
         self.values = values
         self.showPID = showPID
         self.showChart = showChart
+        self.iconSize = iconSize
         
         super.init(frame: frame)
         
@@ -43,9 +46,11 @@ public class ProcessesView: NSStackView {
         self.setHuggingPriority(.required, for: .horizontal)
         self.spacing = 0
         
-        let header = self.makeRow(header: true)
-        self.addArrangedSubview(header)
-        self.header = header
+        if showHeader {
+            let header = self.makeRow(header: true)
+            self.addArrangedSubview(header)
+            self.header = header
+        }
         self.setNumberOfProcesses(n)
     }
     
@@ -82,7 +87,7 @@ public class ProcessesView: NSStackView {
     private func makeRow(header: Bool = false, alternate: Bool = false) -> ProcessView {
         let detailed = self.showPID || self.showChart
         let size = CGSize(width: self.frame.width > 0 ? self.frame.width : 264, height: detailed ? (header ? 24 : 28) : ProcessView.height)
-        return ProcessView(size: size, values: self.values, showPID: self.showPID, showChart: self.showChart, header: header, alternate: detailed && alternate)
+        return ProcessView(size: size, values: self.values, showPID: self.showPID, showChart: self.showChart, header: header, alternate: detailed && alternate, iconSize: self.iconSize)
     }
     
     public func setNumberOfProcesses(_ n: Int) {
@@ -122,6 +127,7 @@ public class ProcessView: NSStackView {
     private let header: Bool
     private let alternate: Bool
     private let detailed: Bool
+    private let compactIconSize: CGFloat?
     private var pid: Int? = nil
     private var lock: Bool = false
     private var hovered: Bool = false
@@ -144,10 +150,11 @@ public class ProcessView: NSStackView {
         self.init(size: size, values: Array(repeating: ("", nil), count: n), showPID: showPID, showChart: showChart, header: false, alternate: false)
     }
     
-    fileprivate init(size: CGSize, values: [ProcessHeader], showPID: Bool, showChart: Bool, header: Bool, alternate: Bool) {
+    fileprivate init(size: CGSize, values: [ProcessHeader], showPID: Bool, showChart: Bool, header: Bool, alternate: Bool, iconSize: CGFloat? = nil) {
         self.header = header
         self.alternate = alternate
         self.detailed = showPID || showChart
+        self.compactIconSize = iconSize
         
         super.init(frame: NSRect(origin: .zero, size: size))
         
@@ -166,7 +173,7 @@ public class ProcessView: NSStackView {
         self.heightAnchor.constraint(equalToConstant: size.height).isActive = true
         
         let imageBox = NSView()
-        let iconSize: CGFloat = self.detailed ? 18 : 12
+        let iconSize = iconSize ?? (self.detailed ? 18 : 12)
         self.imageView.translatesAutoresizingMaskIntoConstraints = false
         self.imageView.imageScaling = .scaleProportionallyDown
         self.killView.bezelStyle = .regularSquare
@@ -277,7 +284,7 @@ public class ProcessView: NSStackView {
                 list.append(container)
             } else {
                 let field = ValueField(self.header ? value.title : "")
-                if self.detailed {
+                if self.detailed || self.compactIconSize != nil {
                     field.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
                 } else if values.count != 1 {
                     field.font = .systemFont(ofSize: 10, weight: .regular)

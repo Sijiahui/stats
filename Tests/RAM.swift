@@ -10,9 +10,78 @@
 //
 
 import XCTest
+@testable import Kit
 @testable import RAM
 
 class RAM: XCTestCase {
+    func testSwapMeasuredUsage() {
+        XCTAssertNil(Swap(total: 0, used: 0, free: 0).measuredUsage)
+        XCTAssertNil(Swap(total: .nan, used: 10, free: 0).measuredUsage)
+        XCTAssertEqual(Swap(total: 3_000, used: 2_400, free: 600).measuredUsage ?? -1, 0.8, accuracy: 0.0001)
+        XCTAssertEqual(Swap(total: 1_000, used: -50, free: 1_000).measuredUsage, 0)
+        XCTAssertEqual(Swap(total: 1_000, used: 1_500, free: 0).measuredUsage, 1)
+    }
+
+    func testSwapSectionUpgradeInsertsBeforeLauncher() {
+        let descriptors = Popup.sectionDescriptors
+        XCTAssertEqual(descriptors.map(\.key), [
+            "ram-overview", "ram-details", "ram-history", "ram-processes", "ram-swap", "ram-launcher"
+        ])
+        let defaults = descriptors.map { PopupSectionItem(key: $0.key, enabled: $0.defaultEnabled) }
+        let legacySaved: [PopupSectionItem] = [
+            PopupSectionItem(key: "ram-overview", enabled: true),
+            PopupSectionItem(key: "ram-details", enabled: true),
+            PopupSectionItem(key: "ram-processes", enabled: true),
+            PopupSectionItem(key: "ram-history", enabled: false),
+            PopupSectionItem(key: "ram-launcher", enabled: true)
+        ]
+        let normalized = PopupSectionLayout.normalize(saved: legacySaved, defaults: defaults)
+        XCTAssertEqual(normalized.map(\.key), [
+            "ram-overview", "ram-details", "ram-processes", "ram-history", "ram-swap", "ram-launcher"
+        ])
+        XCTAssertEqual(normalized.first(where: { $0.key == "ram-swap" })?.enabled, true)
+    }
+
+    func testPieChartSourceSegments() {
+        XCTAssertEqual(PieChart.defaultSource(for: "RAM"), "pressure")
+        XCTAssertEqual(PieChart.defaultSource(for: "CPU"), "total")
+        XCTAssertEqual(PieChart.sourceOptions(for: "RAM").map(\.key), ["pressure", "total", "split", "swap"])
+        XCTAssertEqual(PieChart.sourceOptions(for: "CPU").map(\.key), ["total", "split", "eCores", "pCores"])
+
+        let sample = RAM_Usage(
+            total: 100, used: 78, free: 22, active: 40, inactive: 10, wired: 20, compressed: 28, app: 30, cache: 5,
+            swap: Swap(total: 10, used: 8, free: 2),
+            pressure: Pressure(level: 1, value: .normal, percentage: 46),
+            swapins: 0, swapouts: 0
+        )
+        let pressureSegments = sample.pieChartSegments(
+            source: "pressure", summaryColor: .systemBlue,
+            appColor: .systemCyan, wiredColor: .systemRed, compressedColor: .systemPurple
+        )
+        XCTAssertEqual(pressureSegments.count, 1)
+        XCTAssertEqual(pressureSegments[0].value, 0.46, accuracy: 0.0001)
+
+        let totalSegments = sample.pieChartSegments(
+            source: "total", summaryColor: .systemBlue,
+            appColor: .systemCyan, wiredColor: .systemRed, compressedColor: .systemPurple
+        )
+        XCTAssertEqual(totalSegments.count, 1)
+        XCTAssertEqual(totalSegments[0].value, 0.78, accuracy: 0.0001)
+
+        let splitSegments = sample.pieChartSegments(
+            source: "split", summaryColor: .systemBlue,
+            appColor: .systemCyan, wiredColor: .systemRed, compressedColor: .systemPurple
+        )
+        XCTAssertEqual(splitSegments.map(\.value), [0.30, 0.20, 0.28])
+
+        let swapSegments = sample.pieChartSegments(
+            source: "swap", summaryColor: .systemBlue,
+            appColor: .systemCyan, wiredColor: .systemRed, compressedColor: .systemPurple
+        )
+        XCTAssertEqual(swapSegments.count, 1)
+        XCTAssertEqual(swapSegments[0].value, 0.80, accuracy: 0.0001)
+    }
+
     func testPressurePercentageAvailability() {
         XCTAssertNil(Pressure(level: 1, value: .normal, percentage: nil).fraction)
         XCTAssertNil(Pressure(level: 0, value: .normal, percentage: 50).measuredLevel)

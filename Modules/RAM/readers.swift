@@ -36,7 +36,9 @@ internal class UsageReader: Reader<RAM_Usage> {
     
     public override func read() {
         var stats = vm_statistics64()
-        var count = UInt32(MemoryLayout<vm_statistics64_data_t>.offset(of: \.swapped_count)! / MemoryLayout<integer_t>.size)
+        // Request the same revision of HOST_VM_INFO64 from both old and new SDKs.
+        let lastField = MemoryLayout<vm_statistics64_data_t>.offset(of: \.total_uncompressed_pages_in_compressor)!
+        var count = UInt32((lastField + MemoryLayout<UInt64>.size) / MemoryLayout<integer_t>.size)
         
         let result: kern_return_t = withUnsafeMutablePointer(to: &stats) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {

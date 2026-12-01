@@ -295,11 +295,17 @@ open class Module {
         self.updateReaderVisibility()
     }
     
+    open func isReaderNeededForPopup(_ reader: Reader_p) -> Bool { true }
+
+    public func refreshReaderVisibility() {
+        self.updateReaderVisibility()
+    }
+
     private func readerHasVisibleConsumer(_ reader: Reader_p) -> Bool {
         // Regular readers can enter sleep mode while either view is already open.
         let shared = reader.sleep || (!reader.popup && !reader.preview)
         return self.enabled && (
-            (self.popupVisible && (reader.popup || shared)) ||
+            (self.popupVisible && (reader.popup || shared) && self.isReaderNeededForPopup(reader)) ||
             (self.settingsVisible && (reader.preview || shared))
         )
     }

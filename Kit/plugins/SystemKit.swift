@@ -152,6 +152,7 @@ public struct cpu_s: Codable {
     public var sCores: Int32? = nil
     public var cores: [core_s]? = nil
     public var eCoreFrequencies: [Int32]? = nil
+    public var gpuFrequencies: [Int32]? = nil
     public var pCoreFrequencies: [Int32]? = nil
     public var sCoreFrequencies: [Int32]? = nil
 }
@@ -221,7 +222,7 @@ public struct device_s {
     public var model: model_s = model_s(
         name: localizedString("Unknown"),
         year: Calendar.current.component(.year, from: Date()),
-        type: .unknown,
+        type: .unknown
     )
     public var arch: String = "unknown"
     public var serialNumber: String? = nil
@@ -375,6 +376,7 @@ public class SystemKit {
             cpu.eCoreFrequencies = freq.0
             cpu.pCoreFrequencies = freq.1
             cpu.sCoreFrequencies = freq.2
+            cpu.gpuFrequencies = freq.3.isEmpty ? nil : freq.3
         }
         
         return (cpu, platform)
@@ -521,10 +523,11 @@ public class SystemKit {
         return list
     }
     
-    private func getFrequencies(for platform: Platform?) -> ([Int32], [Int32], [Int32])? {
+    private func getFrequencies(for platform: Platform?) -> ([Int32], [Int32], [Int32], [Int32])? {
         var eFreq: [Int32] = []
         var pFreq: [Int32] = []
         var sFreq: [Int32] = []
+        var gpuFreq: [Int32] = []
         
         let isCpuStartFromM4 = platform?.isNewerThanOrEqual(.m4) ?? false
         let isM5GenOrNewer = platform?.isNewerThanOrEqual(.m5) ?? false
@@ -544,6 +547,13 @@ public class SystemKit {
                 defer { IOObjectRelease(child) }
                 guard let props = getIOProperties(child) else { continue }
                 
+                if gpuFreq.isEmpty {
+                    for key in ["voltage-states9", "voltage-states9-sram"] {
+                        guard let data = props.value(forKey: key) as? Data else { continue }
+                        gpuFreq = Self.decodeGPUFrequencies(data)
+                        if !gpuFreq.isEmpty { break }
+                    }
+                }
                 if let data = props.value(forKey: "voltage-states1-sram") as? Data {
                     eFreq = convertCFDataToArr(data as CFData, isCpuStartFromM4)
                 }
@@ -567,9 +577,20 @@ public class SystemKit {
             pFreq = sFreq
         }
         
-        return (eFreq, pFreq, sFreq)
+        return (eFreq, pFreq, sFreq, gpuFreq)
     }
     
+    static func decodeGPUFrequencies(_ data: Data) -> [Int32] {
+        guard !data.isEmpty, data.count.isMultiple(of: 8) else { return [] }
+        let values: [Int32] = data.withUnsafeBytes { bytes in
+            stride(from: 0, to: bytes.count, by: 8).map { index in
+                let hz = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: index, as: UInt32.self))
+                return Int32(hz / 1_000_000)
+            }
+        }
+        return values.contains(where: { $0 > 0 }) ? values : []
+    }
+
     private func getDiskInfo() -> [disk_s]? {
         var bootableDisks: [disk_s] = []
         

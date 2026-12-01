@@ -11,6 +11,10 @@
 
 import Cocoa
 import Kit
+
+internal var statsAppIcon: NSImage {
+    NSImage(named: "Stats") ?? NSApplication.shared.applicationIconImage ?? NSImage()
+}
 import UserNotifications
 
 extension AppDelegate {
